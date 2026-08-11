@@ -102,7 +102,8 @@ after which joint equivariance of `Phi` applies.
 
 This statement is conditional on correct or covariant links. A learned image-pair estimator is not
 automatically covariant, and an untextured or symmetric image may not identify a unique link. The
-experiments therefore report oracle-link and learned-link tiers separately.
+completed sequence experiment therefore reports supplied links only. The planned learned-link tier
+was not run because its encoder failed the prespecified position-robustness calibration gate.
 
 ## A scan-parallel recurrent layer
 
@@ -174,17 +175,16 @@ errors are reported separately.
 ## Relation to FERNN and other Lie scans
 
 FERNN lifts a hidden field over a finite bank of constant one-parameter generators and shifts the
-flow index. Its implemented experiments use commuting generator families separately (translations
-or planar rotations), and its proof rearranges one-parameter flows in a way that requires
-commutation. The paper mentions BCH for a nonabelian generator-index convolution, but this alone
-does not prove arbitrary time-varying path equivariance. Lie-Scan instead represents each temporal
-edge directly in the group, preserving its order and avoiding activation growth with flow-bank
-size. The tradeoff is explicit: it needs a supplied or estimated transition, whereas FERNN can
-process an unknown constant velocity through its bank without motion labels.
+flow index. Its exact construction concerns a fixed flow; its experiments also include a random
+mid-sequence velocity switch and channel mixing on bouncing MNIST. The paper mentions BCH for a
+nonabelian generator-index convolution, but does not give the arbitrary per-step two-endpoint link
+law used here. Lie-Scan instead represents each temporal edge directly in the group, preserving its
+order and avoiding activation growth with flow-bank size. The tradeoff is explicit: it needs a
+supplied or estimated transition, whereas FERNN can process an unknown constant velocity through
+its bank without motion labels.
 
 Group-valued and semidirect scans also appear in MapFormer, Poisson-algebraic scans, and 2026
 Koopman/Euler-Poincare dynamics models. This project does not claim to invent group composition or
-parallel prefix evaluation. Its claim is the causal time-varying symmetry formulation, the visual
-recurrent realization, and the controlled decomposition of composition, perception, and raster
-errors.
-
+parallel prefix evaluation. Its contribution is a controlled exact-link benchmark, a two-endpoint
+frame-law audit, a separate raster stress test, and a disclosed visual calibration failure. It does
+not claim a successful visual recurrent realization.

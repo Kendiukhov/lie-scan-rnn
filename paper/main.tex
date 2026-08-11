@@ -190,8 +190,8 @@ and explicitly evaluates a noncommutative model that switches learned rotation a
 Lie-algebraic Koopman acceleration, Euler--Poincar\'e neural dynamics,
 and Poisson-algebraic scans also exploit group or semidirect composition
 \cite{lee2026liekoopman,park2026eulerpoincare,kim2025paps}.  Those papers make any broad
-``first group scan'' claim untenable.  Our narrower focus is planar visual tracking and a controlled
-comparison of ordered aggregation, learned links, learned covariance, and raster actions.
+``first group scan'' claim untenable.  Our narrower focus is controlled planar motion integration,
+the two-endpoint frame law, and a fail-closed attempt to extend the interface to visual links.
 
 \paragraph{Pose chains, factor graphs, and learned visual odometry.}
 Classical visual odometry estimates camera motion from consecutive images and incrementally composes
@@ -202,9 +202,9 @@ sensors \cite{dellaert2017factorgraphs}.  Learned systems likewise predict local
 through short pose products.  In particular, geometry-aware curriculum-learning visual odometry
 (CL-VO) combines optical flow, a recurrent network, and a differentiable windowed composition layer
 \cite{saputra2019clvo}.  These precedents make clear that adjacent-image links and pose-chain
-composition are not new contributions here.  Our image experiment is also narrower than camera
-odometry: it tracks the active planar pose of one rendered object from oracle-initialized image pairs,
-without depth, scale recovery, loop closure, or global optimization.
+composition are not new contributions here.  Our planned image experiment was also narrower than
+camera odometry: oracle-initialized active planar pose tracking of one rendered object, without
+depth, scale recovery, loop closure, or global optimization.  It stopped at encoder calibration.
 
 \begin{table}[t]
 \centering
@@ -224,20 +224,20 @@ FERNN \cite{keller2025fernn} & Flow-indexed hidden-state bank & Exact theory for
 empirical velocity switch and channel mixing & No arbitrary per-step noncommuting or two-endpoint
 guarantee. \\
 MapFormer \cite{rambaud2025mapformer} & Action-dependent Lie-group matrices & Parallel ordered
-scan, including a noncommuting axis-switch test & No causal adjacent-image $\SE(2)$ link interface,
-two-endpoint audit, or shared-link and raster diagnostic separation. \\
+scan, including a noncommuting axis-switch test & No planar two-endpoint link audit or the same
+exact-link composition controls. \\
 Lie-Koopman \cite{lee2026liekoopman} & Lie-algebraic propagators & Parallel learned dynamics &
 Scientific-dynamics acceleration, rather than adjacent-frame visual transport, is the focus. \\
 Euler--Poincar\'e / PAPS \cite{park2026eulerpoincare,kim2025paps} & Geometric or
-Poisson-algebraic state updates & Structured learned dynamics & Dynamic-frame visual links and a
-shared-link aggregator audit are not the focus. \\
+Poisson-algebraic state updates & Structured learned dynamics & Dynamic-frame edge covariance and a
+planar exact-link aggregator audit are not the focus. \\
 VO pose chains / factor graphs \cite{scaramuzza2011vo,dellaert2017factorgraphs,saputra2019clvo} &
 Relative-pose measurements or predictions & Sequential composition, often with optimization over
-additional constraints & This paper isolates a toy planar chain and audits shared-link aggregation,
-learned covariance, and rasterization. \\
-\method (this paper) & Supplied or shared estimated adjacent-frame $\SE(2)$ links & Arbitrary
-ordered link sequence & Controlled oracle/shared-link/covariance/raster diagnostics; no new pose-chain
-identity is claimed. \\
+additional constraints & This paper isolates a toy exact-link planar chain; its visual extension
+stops at a reported calibration failure. \\
+\method (this paper) & Supplied adjacent-frame $\SE(2)$ links; estimated-link branch proposed &
+Arbitrary ordered link sequence & Controlled exact-link, frame-law, raster, and calibration audits;
+no new pose-chain identity is claimed. \\
 \bottomrule
 \end{tabular}
 \end{table}
