@@ -45,6 +45,8 @@ HTTP requests; the checked-in audit records document the separate source-by-sour
 | Seed-904 calibration | `artifacts/calibrations/mnist_encoder_seed904/` | `COMPLETE.json`; decision `no_go` |
 | Algebra/raster audits | `artifacts/runs/algebra_audit_v3_final/` | `COMPLETE.json` |
 | Scan benchmark | `artifacts/runs/scan_benchmark_v2_final/` | `COMPLETE.json` |
+| Final no-go analysis | `artifacts/analysis/final_no_go/` | `COMPLETE.json` hashes all generated summaries |
+| Publication figures | `paper/figures/` | Five matching PDF/PNG figure pairs |
 
 Every non-smoke run records its resolved configuration, package and platform metadata, Git
 revision, and wall-clock interval. The compute ledger retains successful, failed, and debugging
@@ -135,6 +137,47 @@ threshold adjustment, or inspection of official-test sequence metrics. According
 sequence evaluation should be inferred from the presence of implementation and smoke-test code.
 Earlier non-evidential development work had exposed transformed official-test examples, as the
 frozen plan discloses; those examples produced no final-seed or official-test endpoint result.
+
+## Build the fail-closed analysis and figures
+
+The checked-in final analysis is `artifacts/analysis/final_no_go/`. To reproduce it without
+overwriting evidential files, generate a fresh analysis directory:
+
+```bash
+python scripts/analyze_results.py \
+  --synthetic artifacts/runs/synthetic_final \
+  --calibration-no-go artifacts/calibrations/mnist_encoder_seed904 \
+  --output artifacts/analysis/reproduction_no_go \
+  --config configs/pilot.yaml
+```
+
+In no-go mode, the analyzer validates the completion inventories and provenance of the synthetic
+and calibration inputs; validates the full synthetic table and learned-baseline selection records;
+recomputes the calibration metrics and all 22 gates from its history and raw diagnostics; and
+requires the sole failure to remain `translation_edge_position_degradation`. It writes synthetic
+summaries, adjacent-swap and landmark-radius summaries, primary paired effects, the calibration
+stop record, a validation report, and a last-written `COMPLETE.json` with file hashes. The command
+fails if its output path already exists, so it cannot silently replace either the committed final
+analysis or a previous reproduction.
+
+Generate the five no-go publication figures from that fresh analysis:
+
+```bash
+python scripts/make_figures.py \
+  --synthetic-run artifacts/runs/synthetic_final \
+  --calibration-no-go artifacts/calibrations/mnist_encoder_seed904 \
+  --analysis artifacts/analysis/reproduction_no_go \
+  --benchmark artifacts/runs/scan_benchmark_v2_final \
+  --audit artifacts/runs/algebra_audit_v3_final \
+  --output paper/figures_reproduction_no_go
+```
+
+Before creating the output directory, figure generation validates the analysis completion
+inventory and its binding to the exact synthetic and calibration sentinels. It then emits both PDF
+and 300-dpi PNG versions of `architecture`, `synthetic_results`,
+`synthetic_all_conditions`, `calibration_no_go`, and `numerical_parallelism`. The output directory
+must not already exist; there is no overwrite or force mode. The committed versions are in
+`paper/figures/` and should not be used as a reproduction target.
 
 ## Provenance and compute
 

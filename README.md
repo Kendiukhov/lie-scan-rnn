@@ -55,6 +55,9 @@ translation edge-to-central normalized position-error ratio: `3.377594976`, abov
 allowed value of `2.0` (`0.0111194` edge MSE versus `0.00329209` central MSE). Per the frozen rule,
 we did not try another seed, alter a threshold, or run the official-test visual sequence study. The
 calibration loader instantiated only the official MNIST training partition.
+This statement is scoped to the reported calibrations and final/evidential visual runner. Earlier
+non-evidential development work had exposed transformed official-test examples, as disclosed in
+the frozen plan; those examples produced no final-seed or official-test endpoint result.
 
 Numerical audits at length 1,024 found a maximum float64 scan-versus-serial difference of
 `7.11e-14` and a maximum dynamic-frame covariance residual of `2.10e-13`. A separate bilinear
@@ -81,6 +84,32 @@ The frozen protocol and its amendments are in
 [`docs/research_plan.md`](docs/research_plan.md), and the mathematical conventions are in
 [`docs/theory.md`](docs/theory.md).
 
+## Regenerate final summaries and figures
+
+Use fresh output directories so the committed evidence remains immutable:
+
+```bash
+python scripts/analyze_results.py \
+  --synthetic artifacts/runs/synthetic_final \
+  --calibration-no-go artifacts/calibrations/mnist_encoder_seed904 \
+  --output artifacts/analysis/reproduction_no_go \
+  --config configs/pilot.yaml
+
+python scripts/make_figures.py \
+  --synthetic-run artifacts/runs/synthetic_final \
+  --calibration-no-go artifacts/calibrations/mnist_encoder_seed904 \
+  --analysis artifacts/analysis/reproduction_no_go \
+  --benchmark artifacts/runs/scan_benchmark_v2_final \
+  --audit artifacts/runs/algebra_audit_v3_final \
+  --output paper/figures_reproduction_no_go
+```
+
+The analyzer validates the complete synthetic artifact, recomputes and confirms the exact
+seed-904 no-go, and writes a hashed completion inventory. It refuses to overwrite any existing
+analysis path. Figure generation verifies that the analysis is bound to the supplied synthetic and
+calibration completion sentinels before creating output, and also refuses an existing output
+directory. See the reproducibility guide for the generated file set and provenance details.
+
 ## Artifact map
 
 - `artifacts/runs/synthetic_final/`: definitive synthetic records, selected models, and checkpoints.
@@ -88,6 +117,10 @@ The frozen protocol and its amendments are in
 - `artifacts/calibrations/mnist_encoder_seed904/`: amended one-shot calibration (`no_go`).
 - `artifacts/runs/algebra_audit_v3_final/`: numerical, frame-change, order, and raster audits.
 - `artifacts/runs/scan_benchmark_v2_final/`: device-specific scan timings.
+- `artifacts/analysis/final_no_go/`: fail-closed summaries, primary synthetic effects, calibration
+  stop record, validation report, and hashed completion inventory.
+- `paper/figures/`: five publication figures in matching PDF and PNG forms, generated from the
+  completed no-go analysis, benchmark, and audits.
 - `artifacts/compute_ledger.csv`: successful, failed, smoke, and calibration intervals. The complete
   ledger records 1.54 hours of MPS-assigned wall time, well below the one-device-day budget; the
   definitive synthetic run itself took 2,588 seconds (43.1 minutes).
