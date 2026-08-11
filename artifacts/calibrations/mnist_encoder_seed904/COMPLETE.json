@@ -1,0 +1,76 @@
+{
+  "calibration_seed": 904,
+  "checkpoint": {
+    "best_epoch": 41,
+    "best_validation_loss": 0.008005990755558015,
+    "path": "checkpoints/seed-904_encoder.pt"
+  },
+  "files": [
+    {
+      "bytes": 2056,
+      "path": "calibration_metrics.json",
+      "sha256": "2dd810366263b7515967d50e999874914ff630bc86197b477f42d382bf500c3d"
+    },
+    {
+      "bytes": 427349,
+      "path": "checkpoints/seed-904_encoder.pt",
+      "sha256": "34faa03100229739d1ea93c3cdf47ab9154a847ed8b9936aabed8c7a79aba64e"
+    },
+    {
+      "bytes": 986,
+      "path": "dataset_manifest.json",
+      "sha256": "efc4d81b724690a83c283bfa251256b338200584ff6c51e55713f301eb68a7ae"
+    },
+    {
+      "bytes": 4128,
+      "path": "encoder_history.csv",
+      "sha256": "3573f6e1ef6fa2a17f9a277ea33091547c606669be49938dccfaa3b3ae8dad16"
+    },
+    {
+      "bytes": 1083,
+      "path": "environment.json",
+      "sha256": "ba516874d0fa25733ab78f6739bbb771893a07a61770429ef49819daddc03049"
+    },
+    {
+      "bytes": 3482,
+      "path": "gate_report.json",
+      "sha256": "1162c54dc525644e0534c476dfb4700e1ca4a42d18a5edba09bd123e67736248"
+    },
+    {
+      "bytes": 375611,
+      "path": "mnist_split_indices.csv.gz",
+      "sha256": "788af38a723821c45aad163097e286633ac44f3eb7abf478cc570f02cecb2830"
+    },
+    {
+      "bytes": 324809,
+      "path": "primitive_diagnostics.csv.gz",
+      "sha256": "f1e6242b2e05fdfef7cc13930b7d0cdbd9e0a8db73a44afd79cb11a7b46a1334"
+    },
+    {
+      "bytes": 6303,
+      "path": "resolved_config.json",
+      "sha256": "e3bbd4bf442f9ad4a045d69d3d2d67a6c42fbe8c38f415f67fda76714c5eb620"
+    }
+  ],
+  "follow_up_amendment": {
+    "changed_fields": {
+      "max_epochs": {
+        "after": 80,
+        "before": 40
+      }
+    },
+    "failure_policy": "stop_without_further_seed_or_threshold_changes",
+    "follow_up_design": "fresh_disjoint_one_shot_seed",
+    "follow_up_seed": 904,
+    "is_single_final_calibration": true,
+    "predecessor_decision": "no_go",
+    "predecessor_failed_gates": [
+      "training_not_still_improving_at_limit",
+      "translation_edge_position_degradation"
+    ],
+    "predecessor_seed": 903,
+    "status": "prespecified_single_final_follow_up_after_no_go"
+  },
+  "gate_decision": "no_go",
+  "status": "complete"
+}

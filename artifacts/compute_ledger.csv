@@ -31,3 +31,4 @@ mnist_encoder_calibration,903,mps,2026-08-11T19:15:19.546300+00:00,2026-08-11T19
 mnist_encoder_smoke,11,mps,2026-08-11T19:35:10.851483+00:00,2026-08-11T19:35:11.547261+00:00,0.695787,completed,
 mnist_aggregator_selection_smoke,11,mps,2026-08-11T19:35:11.562935+00:00,2026-08-11T19:35:15.452426+00:00,3.889490,completed,
 mnist_evaluation_smoke,11,mps,2026-08-11T19:35:15.471186+00:00,2026-08-11T19:35:17.036470+00:00,1.565286,completed,
+mnist_encoder_calibration,904,mps,2026-08-11T19:35:59.347782+00:00,2026-08-11T19:40:25.402583+00:00,266.054212,completed,validation-only gate; official MNIST test dataset not instantiated
