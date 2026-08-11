@@ -1,9 +1,11 @@
 # Reproducibility
 
 This release contains a complete exact-link synthetic study, numerical and rasterization audits,
-a scan benchmark, and two validation-only MNIST encoder calibrations. It does **not** contain an
-official-test MNIST sequence result: the final seed-904 calibration returned `no_go`, so the visual
-study stopped before its final/evidential runner loaded the official test split.
+a scan benchmark, and two validation-only MNIST encoder calibrations. It contains no
+full-scale/evidential official-test MNIST sequence result: the final seed-904 calibration returned
+`no_go`, so the prespecified visual study stopped before its final/evidential runner loaded the
+official test split. A retained completed `--smoke` run did load official-test images and write tiny
+endpoint tables, but those software-check metrics were never used as evidence.
 
 Exact statements concern the group law. Learned motion estimation, floating-point arithmetic, and
 image interpolation introduce distinct errors and are reported separately.
@@ -36,13 +38,14 @@ The reference checker verifies that the bibliography has at least 30 unique entr
 and audit keys agree exactly, and that the recorded source links use HTTPS. It does not perform live
 HTTP requests; the checked-in audit records document the separate source-by-source web review.
 
-## Definitive artifact locations
+## Artifact locations and evidential status
 
 | Component | Directory | Completion evidence |
 |---|---|---|
 | Synthetic study | `artifacts/runs/synthetic_final/` | `COMPLETE.json` hashes every table and checkpoint |
 | Seed-903 calibration | `artifacts/calibrations/mnist_encoder_seed903/` | `COMPLETE.json`; decision `no_go` |
 | Seed-904 calibration | `artifacts/calibrations/mnist_encoder_seed904/` | `COMPLETE.json`; decision `no_go` |
+| Vision integration smoke | `artifacts/runs/vision_checkpoint_smoke_v2/` | `COMPLETE.json`; explicit non-evidential `smoke: true` and calibration bypass |
 | Algebra/raster audits | `artifacts/runs/algebra_audit_v3_final/` | `COMPLETE.json` |
 | Scan benchmark | `artifacts/runs/scan_benchmark_v2_final/` | `COMPLETE.json` |
 | Final no-go analysis | `artifacts/analysis/final_no_go/` | `COMPLETE.json` hashes all generated summaries |
@@ -133,10 +136,27 @@ trained for 47 epochs and selected epoch 41. It passed 21 of 22 gates. The sole 
 
 That `no_go` decision is part of the result. The protocol forbids another calibration seed,
 threshold adjustment, or inspection of official-test sequence metrics. Accordingly,
-`scripts/run_vision.py` is not a reproduction step for this release, and no official-test visual
-sequence evaluation should be inferred from the presence of implementation and smoke-test code.
-Earlier non-evidential development work had exposed transformed official-test examples, as the
-frozen plan discloses; those examples produced no final-seed or official-test endpoint result.
+`scripts/run_vision.py` is not a full-scale/evidential reproduction step for this release. No
+full-scale/evidential official-test endpoint was produced or promoted.
+
+### Retained official-test smoke artifact
+
+`artifacts/runs/vision_checkpoint_smoke_v2/` is retained to document an earlier end-to-end software
+check, not a scientific result. Its environment records the command `scripts/run_vision.py ...
+--smoke`; its resolved configuration records seed 11, `smoke: true`, and
+`bypassed_for_smoke: true` with no calibration artifact. The encoder and all three learned
+aggregators trained for only two epochs. The runner then loaded official `t10k` images and evaluated
+16 sequences in each of nine reduced cells: `in_support`, `odd_order_path`,
+`interior_magnitude`, `odd_interior_path`, `magnitude_extrapolation`,
+`odd_magnitude_extrapolation`, `commutator`, `rotation_control`, and `translation_control`.
+
+The resulting `per_sequence.csv.gz` has 1,872 method/link-tier rows. The covariance diagnostic has
+16 rows: four sequences in each of two conditions and two link tiers. These sizes, the two-epoch
+training cap, and the calibration bypass make the artifact unsuitable for endpoint inference. Its
+endpoint and covariance metrics were never used as evidence or ingested by the final analysis and
+figures. The artifact only demonstrates that the end-to-end runner, checkpoint envelopes, learned
+aggregators, and output schema execute together. Earlier non-evidential exposure to transformed
+official-test examples is also disclosed in the frozen plan.
 
 ## Build the fail-closed analysis and figures
 
@@ -158,7 +178,8 @@ requires the sole failure to remain `translation_edge_position_degradation`. It 
 summaries, adjacent-swap and landmark-radius summaries, primary paired effects, the calibration
 stop record, a validation report, and a last-written `COMPLETE.json` with file hashes. The command
 fails if its output path already exists, so it cannot silently replace either the committed final
-analysis or a previous reproduction.
+analysis or a previous reproduction. This no-go path accepts only the synthetic and calibration
+artifacts; it neither reads nor summarizes `vision_checkpoint_smoke_v2`.
 
 Generate the five no-go publication figures from that fresh analysis:
 

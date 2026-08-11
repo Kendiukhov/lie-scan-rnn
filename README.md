@@ -10,8 +10,10 @@ The central conclusion has two parts:
   on unseen motion orderings, velocities, and lengths. Additive, factorized, and learned
   unconstrained aggregators do not.
 - The proposed MNIST pair encoder did **not** pass its prespecified validation-only calibration.
-  The final visual sequence study was therefore stopped before loading the official MNIST test
-  split. The learned-link hypothesis remains unresolved.
+  The prespecified full-scale/evidential visual sequence study was therefore stopped before its
+  runner loaded the official MNIST test split. The learned-link hypothesis remains unresolved.
+  A retained non-evidential `--smoke` run did load official-test images; its tiny endpoint rows are
+  software checks and were never used as evidence.
 
 Ordered products and parallel scans are standard mathematical machinery. The contribution here is
 the controlled comparison, two-endpoint frame-change audit, error decomposition, and fail-closed
@@ -53,11 +55,16 @@ links and should not be read as evidence that an image encoder estimates those l
 The one-shot seed-904 MNIST calibration passed 21 of 22 frozen gates. Its sole failure was the
 translation edge-to-central normalized position-error ratio: `3.377594976`, above the maximum
 allowed value of `2.0` (`0.0111194` edge MSE versus `0.00329209` central MSE). Per the frozen rule,
-we did not try another seed, alter a threshold, or run the official-test visual sequence study. The
-calibration loader instantiated only the official MNIST training partition.
-This statement is scoped to the reported calibrations and final/evidential visual runner. Earlier
-non-evidential development work had exposed transformed official-test examples, as disclosed in
-the frozen plan; those examples produced no final-seed or official-test endpoint result.
+we did not try another seed, alter a threshold, or run the prespecified full-scale/evidential
+official-test visual sequence study. The calibration loader instantiated only the official MNIST
+training partition.
+
+For completeness, `artifacts/runs/vision_checkpoint_smoke_v2/` is a `COMPLETE` seed-11 integration
+smoke run that predates the final calibration. It explicitly bypassed the calibration gate, trained
+the encoder and aggregators for only two epochs, and loaded official `t10k` images for 16 sequences
+in each of nine reduced evaluation cells. It contains 1,872 method/link-tier endpoint rows and 16
+encoder-covariance rows. These deliberately tiny smoke metrics were never used or promoted as
+scientific evidence. No full-scale/evidential official-test endpoint was produced or promoted.
 
 Numerical audits at length 1,024 found a maximum float64 scan-versus-serial difference of
 `7.11e-14` and a maximum dynamic-frame covariance residual of `2.10e-13`. A separate bilinear
@@ -108,13 +115,16 @@ The analyzer validates the complete synthetic artifact, recomputes and confirms 
 seed-904 no-go, and writes a hashed completion inventory. It refuses to overwrite any existing
 analysis path. Figure generation verifies that the analysis is bound to the supplied synthetic and
 calibration completion sentinels before creating output, and also refuses an existing output
-directory. See the reproducibility guide for the generated file set and provenance details.
+directory. The no-go analysis does not read or summarize the retained vision smoke rows. See the
+reproducibility guide for the generated file set and provenance details.
 
 ## Artifact map
 
 - `artifacts/runs/synthetic_final/`: definitive synthetic records, selected models, and checkpoints.
 - `artifacts/calibrations/mnist_encoder_seed903/`: first validation-only calibration (`no_go`).
 - `artifacts/calibrations/mnist_encoder_seed904/`: amended one-shot calibration (`no_go`).
+- `artifacts/runs/vision_checkpoint_smoke_v2/`: retained completed seed-11 vision integration smoke;
+  calibration-bypassed, official-test-accessing, and excluded from all evidential analysis.
 - `artifacts/runs/algebra_audit_v3_final/`: numerical, frame-change, order, and raster audits.
 - `artifacts/runs/scan_benchmark_v2_final/`: device-specific scan timings.
 - `artifacts/analysis/final_no_go/`: fail-closed summaries, primary synthetic effects, calibration
