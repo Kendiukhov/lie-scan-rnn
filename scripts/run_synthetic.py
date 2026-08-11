@@ -15,6 +15,7 @@ from lie_scan.metrics import landmark_rmse, per_sequence_pose_metrics
 from lie_scan.provenance import (
     ComputeInterval,
     environment_manifest,
+    integrity_inventory,
     write_dataframe,
     write_json,
 )
@@ -161,6 +162,14 @@ def main() -> None:
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     for (seed, model_name), model in experiment.models.items():
         torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
+
+    write_json(
+        arguments.output / "COMPLETE.json",
+        {
+            "status": "complete",
+            "files": integrity_inventory([arguments.output], relative_to=arguments.output),
+        },
+    )
 
     primary = experiment.records.loc[
         (experiment.records["condition"] == "joint") & (experiment.records["sequence_length"] == 24)

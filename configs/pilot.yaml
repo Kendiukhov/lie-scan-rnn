@@ -26,7 +26,7 @@ synthetic:
 
 mnist:
   canvas_size: 64
-  train_pairs: 30000
+  train_pairs_per_epoch: 30000
   validation_pairs: 5000
   test_sequences: 500
   pair_train_rotation_range_degrees: [4.0, 12.0]

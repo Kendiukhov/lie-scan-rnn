@@ -6,12 +6,19 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import yaml
+
 from lie_scan.audits import (
     order_swap_gap,
     rasterization_composition_audit,
     run_numerical_audit,
 )
-from lie_scan.provenance import ComputeInterval, environment_manifest, write_json
+from lie_scan.provenance import (
+    ComputeInterval,
+    environment_manifest,
+    integrity_inventory,
+    write_json,
+)
 
 
 def main() -> None:
@@ -24,8 +31,22 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.output.exists():
         raise FileExistsError(f"refusing to overwrite existing run: {arguments.output}")
-    arguments.output.mkdir(parents=True)
     repository = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
+    manifest = environment_manifest(repository=repository, config_path=arguments.config)
+    arguments.output.mkdir(parents=True)
+    write_json(
+        arguments.output / "resolved_config.json",
+        {
+            "source_config": config,
+            "runtime": {
+                "seed": arguments.seed,
+                "batch_size": arguments.batch_size,
+                "length": arguments.length,
+                "device": "cpu",
+            },
+        },
+    )
     ledger = repository / "artifacts" / "compute_ledger.csv"
     with ComputeInterval(ledger, "algebra_and_raster_audits", "cpu", seed=arguments.seed):
         numerical = run_numerical_audit(
@@ -40,7 +61,14 @@ def main() -> None:
     write_json(arguments.output / "order_swap.json", {"rt_tr_translation_gap": order_gap})
     write_json(
         arguments.output / "environment.json",
-        environment_manifest(repository=repository, config_path=arguments.config),
+        manifest,
+    )
+    write_json(
+        arguments.output / "COMPLETE.json",
+        {
+            "status": "complete",
+            "files": integrity_inventory([arguments.output], relative_to=arguments.output),
+        },
     )
 
 

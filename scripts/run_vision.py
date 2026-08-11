@@ -18,6 +18,7 @@ from lie_scan.metrics import landmark_rmse
 from lie_scan.provenance import (
     ComputeInterval,
     environment_manifest,
+    integrity_inventory,
     sha256_file,
     write_dataframe,
     write_json,
@@ -71,7 +72,7 @@ def main() -> None:
     device = str(resolve_device(arguments.device or config["device"]))
     seeds = [config["seeds"][0]] if arguments.smoke else config["seeds"]
     test_sequences = 16 if arguments.smoke else vision["test_sequences"]
-    train_pairs = 256 if arguments.smoke else vision["train_pairs"]
+    train_pairs = 256 if arguments.smoke else vision["train_pairs_per_epoch"]
     validation_pairs = 64 if arguments.smoke else vision["validation_pairs"]
     max_epochs = 2 if arguments.smoke else vision["max_epochs"]
     patience = 2 if arguments.smoke else vision["patience"]
@@ -279,6 +280,13 @@ def main() -> None:
     write_dataframe(arguments.output / "link_diagnostics.csv.gz", all_diagnostics)
     write_dataframe(arguments.output / "encoder_history.csv", all_histories)
     write_json(arguments.output / "environment.json", manifest)
+    write_json(
+        arguments.output / "COMPLETE.json",
+        {
+            "status": "complete",
+            "files": integrity_inventory([arguments.output], relative_to=arguments.output),
+        },
+    )
 
     primary = all_records.loc[
         (all_records["evaluation_condition"] == "joint_ood")

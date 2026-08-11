@@ -1,7 +1,7 @@
 """Deterministic percentile-bootstrap intervals for paired research comparisons.
 
 The routines report estimates and confidence intervals only.  They intentionally do not turn a
-bootstrap interval into a null-hypothesis p-value: the pre-registered analysis emphasizes paired
+bootstrap interval into a null-hypothesis p-value: the prespecified analysis emphasizes paired
 effect sizes in raw units, and a percentile interval is not itself a calibrated permutation test.
 """
 
