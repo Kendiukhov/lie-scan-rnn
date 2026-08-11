@@ -318,7 +318,7 @@ def configure_style() -> None:
             "grid.linewidth": 0.6,
             "grid.alpha": 0.7,
             "legend.frameon": False,
-            "legend.fontsize": 7.5,
+            "legend.fontsize": 8.0,
             "lines.linewidth": 1.5,
             "lines.markersize": 4.8,
             "pdf.fonttype": 42,
@@ -598,7 +598,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         "The serial implementation is omitted because it duplicates Lie-Scan algebraically.",
         ha="center",
         va="bottom",
-        fontsize=7.5,
+        fontsize=8.0,
         color="#444444",
     )
     figure.suptitle(
@@ -853,16 +853,16 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     figure.text(
         0.5,
         0.006,
-        "Calibration used only an official-training split (50k train / 10k validation). "
-        "The diagnostic pool has 2,048 pairs per primitive;\n"
-        "position bars use the frozen central/edge radial subsets. A separate gate-bypassing "
-        "smoke is plumbing-only, not scientific evidence.",
+        "Calibration used only the official-training split (50k train / 10k validation).\n"
+        "Diagnostic pool: 2,048 pairs per primitive; position bars use frozen central/edge "
+        "subsets.\n"
+        "The separate gate-bypassing smoke is plumbing-only, not scientific evidence.",
         ha="center",
         va="bottom",
         fontsize=7.5,
         color="#444444",
     )
-    figure.subplots_adjust(top=0.91, bottom=0.13, left=0.08, right=0.99)
+    figure.subplots_adjust(top=0.91, bottom=0.15, left=0.08, right=0.99)
     return figure
 
 
@@ -2201,7 +2201,7 @@ def add_panel_labels(axes: np.ndarray[Any, Any]) -> None:
     labels = [chr(ord("a") + index) for index in range(len(flattened))]
     for label, axis in zip(labels, flattened, strict=True):
         axis.text(
-            -0.08,
+            -0.10,
             1.06,
             label,
             transform=axis.transAxes,
