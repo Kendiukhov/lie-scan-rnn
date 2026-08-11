@@ -15,8 +15,11 @@ from lie_scan.calibration import GATE_SPECIFICATION, recompute_calibration
 from lie_scan.models import GRUPoseIntegrator, IndependentFlowGRU, LearnedPoseComposer
 from lie_scan.provenance import integrity_inventory, write_dataframe, write_json
 from lie_scan.result_validation import (
+    ANALYSIS_NO_GO_REQUIRED_FILES,
     ANALYSIS_REQUIRED_FILES,
     CALIBRATION_FOLLOW_UP_AMENDMENT,
+    CALIBRATION_NO_GO_FAILED_GATES,
+    CALIBRATION_REQUIRED_FILES,
     COVARIANCE_METRICS,
     SYNTHETIC_REQUIRED_FILES,
     VISION_REQUIRED_FILES,
@@ -32,6 +35,7 @@ from lie_scan.result_validation import (
     _vision_methods_for_tier,
     validate_analysis_inputs,
     validate_calibration_artifact,
+    validate_no_go_analysis_inputs,
 )
 from lie_scan.synthetic_experiment import LEARNED_METHODS, TrainingConfig
 from lie_scan.vision import PairTransitionEncoder
@@ -409,6 +413,49 @@ def test_calibration_binding_rejects_a_hashed_no_go_artifact(tmp_path: Path) -> 
         validate_calibration_artifact(calibration, config_path=config_path)
 
 
+def test_no_go_decision_requires_exact_recomputed_failure_set() -> None:
+    from lie_scan.result_validation import _validate_calibration_decision
+
+    gates = {
+        "finite_values": {"passed": True},
+        "translation_edge_position_degradation": {"passed": False},
+    }
+    report = {"decision": "no_go", "passed": False, "gates": gates}
+    complete = {"gate_decision": "no_go"}
+
+    failed = _validate_calibration_decision(
+        complete,
+        report,
+        expected_decision="no_go",
+        expected_failed_gates=CALIBRATION_NO_GO_FAILED_GATES,
+    )
+    assert failed == CALIBRATION_NO_GO_FAILED_GATES
+
+    self_attested = {
+        "decision": "no_go",
+        "passed": False,
+        "gates": {
+            **gates,
+            "rotation_direction": {"passed": False},
+        },
+    }
+    with pytest.raises(ValueError, match="failing gates"):
+        _validate_calibration_decision(
+            complete,
+            self_attested,
+            expected_decision="no_go",
+            expected_failed_gates=CALIBRATION_NO_GO_FAILED_GATES,
+        )
+
+    with pytest.raises(ValueError, match="recomputed decision"):
+        _validate_calibration_decision(
+            complete,
+            {"decision": "go", "passed": True, "gates": gates},
+            expected_decision="no_go",
+            expected_failed_gates=CALIBRATION_NO_GO_FAILED_GATES,
+        )
+
+
 def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
     tmp_path: Path,
 ) -> None:
@@ -599,7 +646,11 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
                 "gate_decision": "go",
                 "calibration_seed": 904,
                 "follow_up_amendment": CALIBRATION_FOLLOW_UP_AMENDMENT,
-                "checkpoint": {"path": "checkpoints/seed-904_encoder.pt"},
+                "checkpoint": {
+                    "path": "checkpoints/seed-904_encoder.pt",
+                    "best_epoch": 5,
+                    "best_validation_loss": 0.1,
+                },
                 "files": integrity_inventory([calibration], relative_to=calibration),
             },
         )
@@ -810,6 +861,91 @@ def test_analysis_validation_binds_complete_input_sentinels(tmp_path: Path) -> N
             analysis,
             synthetic_root=synthetic,
             vision_root=vision,
+        )
+
+
+def test_no_go_analysis_validation_binds_synthetic_and_calibration(tmp_path: Path) -> None:
+    synthetic = tmp_path / "synthetic"
+    calibration = tmp_path / "calibration"
+    analysis = tmp_path / "analysis"
+    for root, required in (
+        (synthetic, SYNTHETIC_REQUIRED_FILES),
+        (calibration, CALIBRATION_REQUIRED_FILES),
+    ):
+        root.mkdir()
+        for filename in required:
+            path = root / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture\n", encoding="utf-8")
+        _write_complete(root)
+    analysis.mkdir()
+    for filename in set(ANALYSIS_NO_GO_REQUIRED_FILES) - {"validation_report.json"}:
+        (analysis / filename).write_text("fixture\n", encoding="utf-8")
+    write_json(
+        analysis / "validation_report.json",
+        {
+            "schema_version": 2,
+            "status": "validated",
+            "analysis_mode": "calibration_no_go",
+            "official_test_loaded": False,
+            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
+            "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+            "synthetic_input": {
+                "complete_sha256": _sha256(synthetic / "COMPLETE.json"),
+            },
+            "calibration_input": {
+                "complete_sha256": _sha256(calibration / "COMPLETE.json"),
+                "gate_decision": "no_go",
+                "failed_gates": ["translation_edge_position_degradation"],
+                "passed_gates": 21,
+                "total_gates": 22,
+            },
+        },
+    )
+    write_json(
+        analysis / "calibration_summary.json",
+        {
+            "decision": "no_go",
+            "failed_gates": ["translation_edge_position_degradation"],
+            "passed_gates": 21,
+            "total_gates": 22,
+            "official_test_loaded": False,
+            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
+            "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+            "calibration_complete_sha256": _sha256(calibration / "COMPLETE.json"),
+        },
+    )
+    write_json(
+        analysis / "COMPLETE.json",
+        {
+            "status": "complete",
+            "analysis_mode": "calibration_no_go",
+            "official_test_loaded": False,
+            "files": integrity_inventory([analysis], relative_to=analysis),
+        },
+    )
+
+    report = validate_no_go_analysis_inputs(
+        analysis,
+        synthetic_root=synthetic,
+        calibration_root=calibration,
+    )
+    assert report["analysis_mode"] == "calibration_no_go"
+
+    (calibration / "COMPLETE.json").unlink()
+    write_json(
+        calibration / "COMPLETE.json",
+        {
+            "status": "complete",
+            "marker": "different-valid-sentinel",
+            "files": integrity_inventory([calibration], relative_to=calibration),
+        },
+    )
+    with pytest.raises(ValueError, match="calibration input"):
+        validate_no_go_analysis_inputs(
+            analysis,
+            synthetic_root=synthetic,
+            calibration_root=calibration,
         )
 
 

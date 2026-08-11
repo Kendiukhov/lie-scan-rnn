@@ -53,3 +53,48 @@ def test_primary_effects_rejects_same_size_but_different_sequence_ids() -> None:
             confidence_level=0.95,
             seed=1,
         )
+
+
+def test_analysis_cli_requires_exactly_one_visual_outcome() -> None:
+    analysis = _analysis_module()
+    common = ["--synthetic", "synthetic", "--output", "analysis"]
+
+    vision = analysis.parse_arguments([*common, "--vision", "vision"])
+    assert vision.vision == Path("vision")
+    assert vision.calibration_no_go is None
+
+    no_go = analysis.parse_arguments([*common, "--calibration-no-go", "calibration"])
+    assert no_go.vision is None
+    assert no_go.calibration_no_go == Path("calibration")
+
+    with pytest.raises(SystemExit):
+        analysis.parse_arguments(
+            [
+                *common,
+                "--vision",
+                "vision",
+                "--calibration-no-go",
+                "calibration",
+            ]
+        )
+
+
+def test_synthetic_radius_summary_does_not_require_vision_rows() -> None:
+    analysis = _analysis_module()
+    records = pd.DataFrame(
+        {
+            "condition": ["joint", "joint"],
+            "sequence_length": [24, 24],
+            "method": ["lie_scan", "lie_scan"],
+            "seed": [11, 23],
+            "final_translation_error": [0.2, 0.4],
+            "final_rotation_error_rad": [0.0, 0.0],
+        }
+    )
+
+    summary = analysis.synthetic_landmark_radius_summary(records)
+
+    assert set(summary["landmark_radius"]) == set(analysis.LANDMARK_RADII)
+    assert set(summary["dataset"]) == {"synthetic"}
+    radius_one = summary.loc[summary["landmark_radius"] == 1.0].iloc[0]
+    assert radius_one["final_landmark_rmse_mean"] == pytest.approx(0.3)

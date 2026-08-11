@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,12 @@ import pandas as pd
 import yaml
 
 from lie_scan.provenance import integrity_inventory, write_dataframe, write_json
-from lie_scan.result_validation import COVARIANCE_METRICS, validate_final_runs
+from lie_scan.result_validation import (
+    CALIBRATION_NO_GO_FAILED_GATES,
+    COVARIANCE_METRICS,
+    validate_final_runs,
+    validate_no_go_inputs,
+)
 from lie_scan.statistics import hierarchical_bootstrap_ci
 
 POSE_METRICS = (
@@ -42,18 +48,31 @@ VISION_METRICS = (
 LANDMARK_RADII = (0.25, 0.5, 1.0)
 
 
-def main() -> None:
+def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse a fail-closed choice between completed vision and calibration no-go."""
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--synthetic", type=Path, required=True)
-    parser.add_argument("--vision", type=Path, required=True)
+    outcome = parser.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--vision", type=Path)
+    outcome.add_argument("--calibration-no-go", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("configs/pilot.yaml"))
-    arguments = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    arguments = parse_arguments()
     if arguments.output.exists():
         raise FileExistsError(f"refusing to overwrite existing analysis: {arguments.output}")
 
     config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
+    if arguments.calibration_no_go is not None:
+        run_no_go_analysis(arguments, config)
+        return
+
     bootstrap = config["statistics"]
+    assert arguments.vision is not None
     validated = validate_final_runs(
         arguments.synthetic,
         arguments.vision,
@@ -197,6 +216,113 @@ def main() -> None:
     )
 
 
+def run_no_go_analysis(arguments: argparse.Namespace, config: dict[str, object]) -> None:
+    """Write synthetic results plus the exact seed-904 development stop record."""
+
+    calibration_root = arguments.calibration_no_go
+    if not isinstance(calibration_root, Path):
+        raise ValueError("no-go analysis requires --calibration-no-go")
+    statistics = config.get("statistics")
+    if not isinstance(statistics, dict):
+        raise ValueError("configuration has no statistics mapping")
+    validated = validate_no_go_inputs(
+        arguments.synthetic,
+        calibration_root,
+        config_path=arguments.config,
+    )
+    synthetic = validated.synthetic
+    synthetic_summary = summarize_across_seeds(
+        synthetic,
+        group_columns=("condition", "sequence_length", "method"),
+        metric_columns=POSE_METRICS,
+    )
+    synthetic_adjacent_summary = summarize_across_seeds(
+        validated.synthetic_adjacent,
+        group_columns=("velocity_regime", "sequence_length", "method"),
+        metric_columns=("target_pair_gap", "predicted_pair_gap", "pair_gap_abs_error"),
+    )
+    primary_effect_rows = primary_effects(
+        synthetic.loc[(synthetic["condition"] == "joint") & (synthetic["sequence_length"] == 24)],
+        reference="lie_scan",
+        baselines=(
+            "factorized",
+            "lie_additive",
+            "bch2",
+            "gru",
+            "independent_flow_gru",
+            "learned_pose_composer",
+        ),
+        metric="final_landmark_rmse",
+        n_resamples=int(statistics["bootstrap_replicates"]),
+        confidence_level=float(statistics["confidence_level"]),
+        seed=31001,
+    )
+    failed_gates = sorted(
+        name
+        for name, gate in validated.calibration_gate_report["gates"].items()
+        if not gate["passed"]
+    )
+    if tuple(failed_gates) != CALIBRATION_NO_GO_FAILED_GATES:
+        raise ValueError("validated calibration failure set changed before analysis")
+
+    arguments.output.mkdir(parents=True)
+    write_json(arguments.output / "validation_report.json", validated.report)
+    write_dataframe(arguments.output / "synthetic_summary.csv", synthetic_summary)
+    write_dataframe(
+        arguments.output / "synthetic_adjacent_summary.csv",
+        synthetic_adjacent_summary,
+    )
+    write_dataframe(
+        arguments.output / "synthetic_radius_summary.csv",
+        synthetic_landmark_radius_summary(synthetic),
+    )
+    write_json(
+        arguments.output / "primary_synthetic_effects.json",
+        {
+            "scope": "synthetic_joint_order_and_velocity_shift_at_T24",
+            "effect": "lie_scan_minus_baseline_final_landmark_rmse",
+            "interpretation": "negative values favor Lie-Scan",
+            "uncertainty": (
+                "descriptive paired hierarchical bootstrap intervals over three fixed seeds; "
+                "no null-hypothesis test was performed"
+            ),
+            "effects": primary_effect_rows,
+        },
+    )
+    total_gates = len(validated.calibration_gate_report["gates"])
+    write_json(
+        arguments.output / "calibration_summary.json",
+        {
+            "scope": "development_calibration_on_official_mnist_train_partition_only",
+            "seed": 904,
+            "decision": "no_go",
+            "total_gates": total_gates,
+            "passed_gates": total_gates - len(failed_gates),
+            "failed_gates": failed_gates,
+            "official_test_loaded": False,
+            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
+            "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+            "metrics": validated.calibration_metrics,
+            "gates": validated.calibration_gate_report["gates"],
+            "calibration_complete_sha256": validated.report["calibration_input"]["complete_sha256"],
+            "inference_note": (
+                "This development diagnostic stops the visual pilot; it is not evidence on "
+                "official-test visual sequences. Earlier non-evidential debugging is outside "
+                "this field's explicitly reported scope."
+            ),
+        },
+    )
+    write_json(
+        arguments.output / "COMPLETE.json",
+        {
+            "status": "complete",
+            "analysis_mode": "calibration_no_go",
+            "official_test_loaded": False,
+            "files": integrity_inventory([arguments.output], relative_to=arguments.output),
+        },
+    )
+
+
 def summarize_across_seeds(
     records: pd.DataFrame,
     *,
@@ -326,27 +452,58 @@ def _method_clusters(
 def landmark_radius_summary(synthetic: pd.DataFrame, vision: pd.DataFrame) -> pd.DataFrame:
     """Return the pre-specified endpoint landmark sensitivity at three body radii."""
 
+    return pd.concat(
+        [
+            synthetic_landmark_radius_summary(synthetic),
+            _landmark_radius_summary_for_dataset(
+                vision,
+                dataset="vision",
+                group_columns=(
+                    "evaluation_condition",
+                    "sequence_length",
+                    "link_tier",
+                    "method",
+                ),
+            ),
+        ],
+        ignore_index=True,
+        sort=False,
+    )
+
+
+def synthetic_landmark_radius_summary(synthetic: pd.DataFrame) -> pd.DataFrame:
+    """Summarize synthetic radius sensitivity without requiring a visual run."""
+
     synthetic_records = synthetic.rename(columns={"condition": "evaluation_condition"}).copy()
     synthetic_records["link_tier"] = "exact_link"
-    frames: list[pd.DataFrame] = []
-    group_columns = ("evaluation_condition", "sequence_length", "link_tier", "method")
-    specifications = (
-        ("synthetic", synthetic_records),
-        ("vision", vision),
+    return _landmark_radius_summary_for_dataset(
+        synthetic_records,
+        dataset="synthetic",
+        group_columns=("evaluation_condition", "sequence_length", "link_tier", "method"),
     )
-    for dataset, records in specifications:
-        for radius in LANDMARK_RADII:
-            values = endpoint_landmark_rmse(records, radius=radius)
-            working = records[[*group_columns, "seed"]].copy()
-            working["final_landmark_rmse"] = values
-            summary = summarize_across_seeds(
-                working,
-                group_columns=group_columns,
-                metric_columns=("final_landmark_rmse",),
-            )
-            summary.insert(0, "dataset", dataset)
-            summary.insert(1, "landmark_radius", radius)
-            frames.append(summary)
+
+
+def _landmark_radius_summary_for_dataset(
+    records: pd.DataFrame,
+    *,
+    dataset: str,
+    group_columns: tuple[str, ...],
+) -> pd.DataFrame:
+    """Apply the same endpoint sensitivity calculation to one validated dataset."""
+
+    frames: list[pd.DataFrame] = []
+    for radius in LANDMARK_RADII:
+        values = endpoint_landmark_rmse(records, radius=radius)
+        working = records[[*group_columns, "seed"]].copy()
+        working["final_landmark_rmse"] = values
+        summary = summarize_across_seeds(
+            working,
+            group_columns=group_columns,
+            metric_columns=("final_landmark_rmse",),
+        )
+        summary.insert(0, "dataset", dataset)
+        summary.insert(1, "landmark_radius", radius)
+        frames.append(summary)
     return pd.concat(frames, ignore_index=True, sort=False)
 
 

@@ -206,6 +206,15 @@ ANALYSIS_REQUIRED_FILES = (
     "landmark_radius_summary.csv",
     "primary_effects.json",
 )
+ANALYSIS_NO_GO_REQUIRED_FILES = (
+    "validation_report.json",
+    "synthetic_summary.csv",
+    "synthetic_adjacent_summary.csv",
+    "synthetic_radius_summary.csv",
+    "primary_synthetic_effects.json",
+    "calibration_summary.json",
+)
+CALIBRATION_NO_GO_FAILED_GATES = ("translation_edge_position_degradation",)
 
 
 @dataclass(frozen=True)
@@ -218,6 +227,17 @@ class ValidatedRuns:
     vision_adjacent: pd.DataFrame
     link_diagnostics: pd.DataFrame
     encoder_covariance: pd.DataFrame
+    report: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ValidatedNoGoInputs:
+    """Validated synthetic and development-calibration evidence for stopped vision work."""
+
+    synthetic: pd.DataFrame
+    synthetic_adjacent: pd.DataFrame
+    calibration_metrics: dict[str, Any]
+    calibration_gate_report: dict[str, Any]
     report: dict[str, Any]
 
 
@@ -323,6 +343,79 @@ def validate_final_runs(
     )
 
 
+def validate_no_go_inputs(
+    synthetic_root: str | Path,
+    calibration_root: str | Path,
+    *,
+    config_path: str | Path,
+) -> ValidatedNoGoInputs:
+    """Validate the final synthetic run and the prespecified seed-904 visual stop."""
+
+    synthetic_path = Path(synthetic_root).resolve()
+    calibration_path = Path(calibration_root).resolve()
+    supplied_config_path = Path(config_path).resolve()
+    if synthetic_path == calibration_path:
+        raise ValueError("synthetic and calibration artifacts must be distinct directories")
+
+    synthetic_provenance = _validate_run_provenance(
+        synthetic_path,
+        kind="synthetic",
+        required_files=SYNTHETIC_REQUIRED_FILES,
+        config_path=supplied_config_path,
+    )
+    current_config = _read_yaml_mapping(supplied_config_path)
+    config_compatibility = _validate_synthetic_only_config(
+        current=current_config,
+        synthetic=synthetic_provenance.recorded_config,
+    )
+    calibration_report = validate_calibration_no_go_artifact(
+        calibration_path,
+        config_path=supplied_config_path,
+        require_clean_worktree=True,
+    )
+
+    synthetic = pd.read_csv(synthetic_path / "per_sequence.csv.gz")
+    synthetic_adjacent = pd.read_csv(synthetic_path / "adjacent_swap.csv.gz")
+    synthetic_report = _validate_synthetic_run(
+        synthetic_path,
+        synthetic,
+        synthetic_adjacent,
+        synthetic_provenance.resolved,
+    )
+    calibration_metrics = _read_json_mapping(calibration_path / "calibration_metrics.json")
+    calibration_gate_report = _read_json_mapping(calibration_path / "gate_report.json")
+    report: dict[str, Any] = {
+        "schema_version": 2,
+        "status": "validated",
+        "analysis_mode": "calibration_no_go",
+        "config_path": str(supplied_config_path),
+        "config_sha256": sha256_file(supplied_config_path),
+        "config_compatibility": config_compatibility,
+        "official_test_loaded": False,
+        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "synthetic_input": {
+            "root": str(synthetic_path),
+            "complete_sha256": synthetic_provenance.complete_sha256,
+            **synthetic_report,
+        },
+        "calibration_input": calibration_report,
+        "tolerances": {
+            "float32_scan_serial_max_abs": 1e-4,
+            "float64_scan_serial_max_abs": 1e-10,
+            "calibration_csv_recompute_rtol": 5e-7,
+            "calibration_csv_recompute_atol": 1e-9,
+        },
+    }
+    return ValidatedNoGoInputs(
+        synthetic=synthetic,
+        synthetic_adjacent=synthetic_adjacent,
+        calibration_metrics=calibration_metrics,
+        calibration_gate_report=calibration_gate_report,
+        report=report,
+    )
+
+
 def validate_analysis_inputs(
     analysis_root: str | Path,
     *,
@@ -346,6 +439,73 @@ def validate_analysis_inputs(
         entry = report.get(key)
         if not isinstance(entry, dict) or entry.get("complete_sha256") != digest:
             raise ValueError(f"analysis is not bound to the supplied {key.replace('_', ' ')}")
+    return report
+
+
+def validate_no_go_analysis_inputs(
+    analysis_root: str | Path,
+    *,
+    synthetic_root: str | Path,
+    calibration_root: str | Path,
+) -> dict[str, Any]:
+    """Bind a stopped-vision analysis to exact synthetic and calibration sentinels."""
+
+    analysis_path = Path(analysis_root)
+    validate_complete_artifact(synthetic_root, required_files=SYNTHETIC_REQUIRED_FILES)
+    validate_complete_artifact(calibration_root, required_files=CALIBRATION_REQUIRED_FILES)
+    complete = validate_complete_artifact(
+        analysis_path,
+        required_files=ANALYSIS_NO_GO_REQUIRED_FILES,
+    )
+    if (
+        complete.get("analysis_mode") != "calibration_no_go"
+        or complete.get("official_test_loaded") is not False
+    ):
+        raise ValueError("analysis completion sentinel does not record the no-go stop")
+    report = _read_json_mapping(analysis_path / "validation_report.json")
+    expected_metadata = {
+        "schema_version": 2,
+        "status": "validated",
+        "analysis_mode": "calibration_no_go",
+        "official_test_loaded": False,
+        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+    }
+    for field, expected_value in expected_metadata.items():
+        if report.get(field) != expected_value:
+            raise ValueError(f"no-go analysis report has invalid {field!r}")
+    expected_digests = {
+        "synthetic_input": sha256_file(Path(synthetic_root) / "COMPLETE.json"),
+        "calibration_input": sha256_file(Path(calibration_root) / "COMPLETE.json"),
+    }
+    for key, digest in expected_digests.items():
+        entry = report.get(key)
+        if not isinstance(entry, dict) or entry.get("complete_sha256") != digest:
+            raise ValueError(f"analysis is not bound to the supplied {key.replace('_', ' ')}")
+    calibration_entry = report.get("calibration_input")
+    if (
+        not isinstance(calibration_entry, dict)
+        or calibration_entry.get("gate_decision") != "no_go"
+        or tuple(calibration_entry.get("failed_gates", ())) != CALIBRATION_NO_GO_FAILED_GATES
+        or calibration_entry.get("passed_gates") != 21
+        or calibration_entry.get("total_gates") != 22
+    ):
+        raise ValueError("analysis validation report does not bind the exact calibration no-go")
+    calibration_summary = _read_json_mapping(analysis_path / "calibration_summary.json")
+    if (
+        calibration_summary.get("decision") != "no_go"
+        or tuple(calibration_summary.get("failed_gates", ())) != CALIBRATION_NO_GO_FAILED_GATES
+        or calibration_summary.get("passed_gates") != 21
+        or calibration_summary.get("total_gates") != 22
+        or calibration_summary.get("official_test_loaded") is not False
+        or calibration_summary.get("official_test_scope")
+        != "reported_calibration_and_final_evidential_visual_runner"
+        or calibration_summary.get("visual_sequence_evaluation")
+        != "not_run_by_prespecified_stopping_rule"
+        or calibration_summary.get("calibration_complete_sha256")
+        != expected_digests["calibration_input"]
+    ):
+        raise ValueError("analysis calibration summary differs from its validated no-go input")
     return report
 
 
@@ -458,6 +618,34 @@ def _validate_relevant_configs(
     }
 
 
+def _validate_synthetic_only_config(
+    *, current: dict[str, Any], synthetic: dict[str, Any]
+) -> dict[str, list[str]]:
+    """Allow only the separately audited MNIST amendment after a synthetic run."""
+
+    shared_fields = (
+        "schema_version",
+        "project",
+        "seeds",
+        "device",
+        "dtype",
+        "statistics",
+    )
+    for field in shared_fields:
+        if current.get(field) != synthetic.get(field):
+            raise ValueError(f"shared config field {field!r} differs from the synthetic run")
+    if current.get("synthetic") != synthetic.get("synthetic"):
+        raise ValueError("current synthetic protocol differs from the synthetic run")
+    differences = _top_level_differences(current, synthetic)
+    unexpected = set(differences) - {"mnist"}
+    if unexpected:
+        raise ValueError(
+            "current config changes affect unapproved top-level paths; "
+            f"synthetic={sorted(unexpected)}"
+        )
+    return {"synthetic_recorded_top_level_differences": differences}
+
+
 def _validate_recorded_git_status(environment: dict[str, Any], *, kind: str) -> None:
     status = environment.get("git_status_porcelain")
     if not isinstance(status, str):
@@ -487,7 +675,51 @@ def validate_calibration_artifact(
     expected_complete_sha256: str | None = None,
     require_clean_worktree: bool = False,
 ) -> dict[str, Any]:
-    """Recompute and bind the prespecified seed-904 encoder calibration before use."""
+    """Recompute and bind an all-gates-go seed-904 calibration before vision use."""
+
+    return _validate_calibration_artifact(
+        root,
+        config_path=config_path,
+        consumer_revision=consumer_revision,
+        expected_complete_sha256=expected_complete_sha256,
+        require_clean_worktree=require_clean_worktree,
+        expected_decision="go",
+        expected_failed_gates=(),
+    )
+
+
+def validate_calibration_no_go_artifact(
+    root: str | Path,
+    *,
+    config_path: str | Path,
+    consumer_revision: str | None = None,
+    expected_complete_sha256: str | None = None,
+    require_clean_worktree: bool = False,
+) -> dict[str, Any]:
+    """Recompute and bind the exact prespecified seed-904 no-go outcome."""
+
+    return _validate_calibration_artifact(
+        root,
+        config_path=config_path,
+        consumer_revision=consumer_revision,
+        expected_complete_sha256=expected_complete_sha256,
+        require_clean_worktree=require_clean_worktree,
+        expected_decision="no_go",
+        expected_failed_gates=CALIBRATION_NO_GO_FAILED_GATES,
+    )
+
+
+def _validate_calibration_artifact(
+    root: str | Path,
+    *,
+    config_path: str | Path,
+    consumer_revision: str | None,
+    expected_complete_sha256: str | None,
+    require_clean_worktree: bool,
+    expected_decision: str,
+    expected_failed_gates: tuple[str, ...],
+) -> dict[str, Any]:
+    """Perform common provenance and row-level checks for one expected decision."""
 
     calibration_root = Path(root).resolve()
     complete = validate_complete_artifact(
@@ -497,8 +729,10 @@ def validate_calibration_artifact(
     complete_sha256 = sha256_file(calibration_root / "COMPLETE.json")
     if expected_complete_sha256 is not None and complete_sha256 != expected_complete_sha256:
         raise ValueError("calibration COMPLETE SHA-256 differs from the recorded vision binding")
-    if complete.get("gate_decision") != "go":
+    if expected_decision == "go" and complete.get("gate_decision") != "go":
         raise ValueError("calibration artifact does not contain an all-gates go decision")
+    if expected_decision == "no_go" and complete.get("gate_decision") != "no_go":
+        raise ValueError("calibration artifact does not contain the expected no-go decision")
     stored_metrics = _read_json_mapping(calibration_root / "calibration_metrics.json")
     stored_gate_report = _read_json_mapping(calibration_root / "gate_report.json")
 
@@ -669,28 +903,77 @@ def validate_calibration_artifact(
         recomputed["gate_report"],
         "calibration gate report",
     )
-    recomputed_gates = recomputed["gate_report"].get("gates")
+    failed_gates = _validate_calibration_decision(
+        complete,
+        recomputed["gate_report"],
+        expected_decision=expected_decision,
+        expected_failed_gates=expected_failed_gates,
+    )
+    expected_checkpoint_record = {
+        "path": f"checkpoints/seed-{CALIBRATION_SEED}_encoder.pt",
+        "best_epoch": int(checkpoint["best_epoch"]),
+        "best_validation_loss": float(checkpoint["best_validation_loss"]),
+    }
     if (
         complete.get("status") != "complete"
-        or complete.get("gate_decision") != "go"
         or complete.get("calibration_seed") != CALIBRATION_SEED
         or complete.get("follow_up_amendment") != CALIBRATION_FOLLOW_UP_AMENDMENT
-        or complete.get("checkpoint") != {"path": f"checkpoints/seed-{CALIBRATION_SEED}_encoder.pt"}
-        or recomputed["gate_report"].get("decision") != "go"
-        or recomputed["gate_report"].get("passed") is not True
-        or not isinstance(recomputed_gates, dict)
-        or not recomputed_gates
-        or any(gate.get("passed") is not True for gate in recomputed_gates.values())
+        or complete.get("checkpoint") != expected_checkpoint_record
     ):
-        raise ValueError("calibration artifact does not recompute to the frozen all-gates go state")
+        raise ValueError("calibration completion metadata differs from recomputed evidence")
     return {
         "root": str(calibration_root),
         "complete_sha256": complete_sha256,
         "git_revision": revision,
         "consumer_revision": consumer_revision,
-        "gate_decision": "go",
+        "gate_decision": expected_decision,
+        "failed_gates": list(failed_gates),
+        "passed_gates": len(recomputed["gate_report"]["gates"]) - len(failed_gates),
+        "total_gates": len(recomputed["gate_report"]["gates"]),
+        "official_test_loaded": False,
+        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+        "official_partitions_instantiated": ["train"],
         "seed": CALIBRATION_SEED,
     }
+
+
+def _validate_calibration_decision(
+    complete: dict[str, Any],
+    gate_report: dict[str, Any],
+    *,
+    expected_decision: str,
+    expected_failed_gates: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Require a decision implied by every recomputed gate, never by self-attestation."""
+
+    if expected_decision not in {"go", "no_go"}:
+        raise ValueError(f"unsupported expected calibration decision: {expected_decision!r}")
+    gates = gate_report.get("gates")
+    if not isinstance(gates, dict) or not gates:
+        raise ValueError("calibration recomputation has no gate outcomes")
+    malformed = [
+        name
+        for name, gate in gates.items()
+        if not isinstance(gate, dict) or not isinstance(gate.get("passed"), bool)
+    ]
+    if malformed:
+        raise ValueError(f"calibration recomputation has malformed gates: {sorted(malformed)}")
+    failed_gates = tuple(sorted(name for name, gate in gates.items() if not gate["passed"]))
+    implied_passed = not failed_gates
+    implied_decision = "go" if implied_passed else "no_go"
+    if (
+        gate_report.get("decision") != implied_decision
+        or gate_report.get("passed") is not implied_passed
+        or complete.get("gate_decision") != implied_decision
+        or implied_decision != expected_decision
+    ):
+        raise ValueError("calibration recomputed decision differs from the expected decision")
+    if failed_gates != tuple(sorted(expected_failed_gates)):
+        raise ValueError(
+            "calibration recomputed failing gates differ from the frozen outcome: "
+            f"{list(failed_gates)} != {list(sorted(expected_failed_gates))}"
+        )
+    return failed_gates
 
 
 def _validate_vision_calibration_binding(

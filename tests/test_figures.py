@@ -128,3 +128,88 @@ def test_vision_supplement_accepts_tier_specific_method_sets() -> None:
         assert len(figure.axes) == 9
     finally:
         figures.plt.close(figure)
+
+
+def test_figure_cli_requires_exactly_one_visual_outcome() -> None:
+    figures = _figures_module()
+    common = [
+        "--synthetic-run",
+        "synthetic",
+        "--analysis",
+        "analysis",
+        "--benchmark",
+        "benchmark",
+        "--audit",
+        "audit",
+        "--output",
+        "figures",
+    ]
+
+    no_go = figures.parse_arguments([*common, "--calibration-no-go", "calibration"])
+    assert no_go.vision_run is None
+    assert no_go.calibration_no_go == Path("calibration")
+    assert figures.figure_stems(no_go) == (
+        "architecture",
+        "synthetic_results",
+        "synthetic_all_conditions",
+        "calibration_no_go",
+        "numerical_parallelism",
+    )
+
+    with pytest.raises(SystemExit):
+        figures.parse_arguments(
+            [
+                *common,
+                "--vision-run",
+                "vision",
+                "--calibration-no-go",
+                "calibration",
+            ]
+        )
+
+
+def test_calibration_no_go_figure_discloses_failure_and_test_stop() -> None:
+    figures = _figures_module()
+    history = pd.DataFrame(
+        {
+            "epoch": [1, 2, 3, 4],
+            "train_loss": [0.4, 0.2, 0.12, 0.11],
+            "validation_loss": [0.5, 0.25, 0.10, 0.12],
+        }
+    )
+    metrics = {
+        "reported_best_epoch": 3,
+        "rotation_central_main_normalized_mse": 0.01,
+        "rotation_edge_main_normalized_mse": 0.009,
+        "translation_central_main_normalized_mse": 0.01,
+        "translation_edge_main_normalized_mse": 0.034,
+        "rotation_edge_to_central_main_mse_ratio": 0.9,
+        "translation_edge_to_central_main_mse_ratio": 3.4,
+        "rotation_main_normalized_mse": 0.008,
+        "translation_main_normalized_mse": 0.014,
+        "identity_rotation_normalized_mse": 0.5,
+        "identity_translation_normalized_mse": 0.5,
+    }
+    summary = {
+        "decision": "no_go",
+        "seed": 904,
+        "total_gates": 22,
+        "passed_gates": 21,
+        "failed_gates": ["translation_edge_position_degradation"],
+        "official_test_loaded": False,
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "metrics": metrics,
+    }
+
+    figure = figures.calibration_no_go_figure(
+        {"calibration_history": history, "calibration_summary": summary}
+    )
+
+    try:
+        assert len(figure.axes) == 5
+        all_text = " ".join(text.get_text() for axis in figure.axes for text in axis.texts)
+        assert "21 / 22" in all_text
+        assert "not loaded by the reported" in all_text
+        assert any(line.get_ydata()[0] == pytest.approx(2.0) for line in figure.axes[3].lines)
+    finally:
+        figures.plt.close(figure)

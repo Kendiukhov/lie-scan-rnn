@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +18,14 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 from lie_scan.result_validation import (
+    CALIBRATION_NO_GO_FAILED_GATES,
     SYNTHETIC_CONTROL_CONDITIONS,
     SYNTHETIC_PERMUTATION_CONDITIONS,
     VISION_CONTROL_CONDITIONS,
     VISION_LINK_TIERS,
     VISION_PERMUTATION_CONDITIONS,
     validate_analysis_inputs,
+    validate_no_go_analysis_inputs,
 )
 
 # Okabe--Ito-derived colors, paired with distinct markers and line styles so that
@@ -125,40 +128,89 @@ def covariance_condition_order() -> tuple[str, str]:
     )
 
 
-def main() -> None:
+def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse a mutually exclusive completed-vision or calibration-stop input."""
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--synthetic-run", type=Path, required=True)
-    parser.add_argument("--vision-run", type=Path, required=True)
+    outcome = parser.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--vision-run", type=Path)
+    outcome.add_argument("--calibration-no-go", type=Path)
     parser.add_argument("--analysis", type=Path, required=True)
     parser.add_argument("--benchmark", type=Path, required=True)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    arguments = parser.parse_args()
+    return parser.parse_args(argv)
 
-    for name in ("synthetic_run", "vision_run", "analysis", "benchmark", "audit"):
+
+def figure_stems(arguments: argparse.Namespace) -> tuple[str, ...]:
+    """Return the exact output set for the selected evidential mode."""
+
+    common = (
+        "architecture",
+        "synthetic_results",
+        "synthetic_all_conditions",
+    )
+    if arguments.calibration_no_go is not None:
+        return (*common, "calibration_no_go", "numerical_parallelism")
+    return (
+        *common,
+        "mnist_results",
+        "vision_all_conditions",
+        "encoder_diagnostics",
+        "encoder_covariance",
+        "numerical_parallelism",
+    )
+
+
+def main() -> None:
+    arguments = parse_arguments()
+
+    source_names = ["synthetic_run", "analysis", "benchmark", "audit"]
+    source_names.append(
+        "calibration_no_go" if arguments.calibration_no_go is not None else "vision_run"
+    )
+    for name in source_names:
         source = getattr(arguments, name)
         if not source.is_dir():
             raise FileNotFoundError(f"{name.replace('_', '-')} directory does not exist: {source}")
 
-    validate_analysis_inputs(
-        arguments.analysis,
-        synthetic_root=arguments.synthetic_run,
-        vision_root=arguments.vision_run,
-    )
-    inputs = load_inputs(arguments)
+    if arguments.calibration_no_go is not None:
+        validate_no_go_analysis_inputs(
+            arguments.analysis,
+            synthetic_root=arguments.synthetic_run,
+            calibration_root=arguments.calibration_no_go,
+        )
+        inputs = load_no_go_inputs(arguments)
+    else:
+        assert arguments.vision_run is not None
+        validate_analysis_inputs(
+            arguments.analysis,
+            synthetic_root=arguments.synthetic_run,
+            vision_root=arguments.vision_run,
+        )
+        inputs = load_inputs(arguments)
     arguments.output.mkdir(parents=True, exist_ok=False)
     configure_style()
 
-    figures = {
+    all_figures = {
         "architecture": architecture_figure(),
         "synthetic_results": synthetic_figure(inputs),
         "synthetic_all_conditions": synthetic_all_conditions_figure(inputs),
-        "mnist_results": mnist_figure(inputs),
-        "vision_all_conditions": vision_all_conditions_figure(inputs),
-        "encoder_diagnostics": encoder_diagnostics_figure(inputs),
-        "encoder_covariance": encoder_covariance_figure(inputs),
         "numerical_parallelism": numerical_figure(inputs),
     }
+    if arguments.calibration_no_go is not None:
+        all_figures["calibration_no_go"] = calibration_no_go_figure(inputs)
+    else:
+        all_figures.update(
+            {
+                "mnist_results": mnist_figure(inputs),
+                "vision_all_conditions": vision_all_conditions_figure(inputs),
+                "encoder_diagnostics": encoder_diagnostics_figure(inputs),
+                "encoder_covariance": encoder_covariance_figure(inputs),
+            }
+        )
+    figures = {stem: all_figures[stem] for stem in figure_stems(arguments)}
     try:
         for stem, figure in figures.items():
             save_figure(figure, arguments.output, stem)
@@ -190,6 +242,28 @@ def load_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def load_no_go_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
+    """Load only synthetic, calibration, timing, and audit evidence after a no-go."""
+
+    calibration_root = arguments.calibration_no_go
+    if not isinstance(calibration_root, Path):
+        raise ValueError("no-go figures require --calibration-no-go")
+    calibration_summary = read_required_json(arguments.analysis / "calibration_summary.json")
+    return {
+        "synthetic_raw": read_required_csv(arguments.synthetic_run / "per_sequence.csv.gz"),
+        "synthetic_summary": read_required_csv(arguments.analysis / "synthetic_summary.csv"),
+        "synthetic_adjacent": read_required_csv(
+            arguments.analysis / "synthetic_adjacent_summary.csv"
+        ),
+        "calibration_history": read_required_csv(calibration_root / "encoder_history.csv"),
+        "calibration_summary": calibration_summary,
+        "benchmark": read_csv_or_empty(arguments.benchmark / "timing_summary.csv"),
+        "numerical_audit": read_json_or_empty(arguments.audit / "numerical_audit.json"),
+        "raster_audit": read_json_or_empty(arguments.audit / "rasterization_audit.json"),
+        "order_audit": read_json_or_empty(arguments.audit / "order_swap.json"),
+    }
+
+
 def read_csv_or_empty(path: Path) -> pd.DataFrame:
     """Read an optional table; an absent artifact is represented explicitly as empty."""
 
@@ -209,6 +283,17 @@ def read_json_or_empty(path: Path) -> dict[str, Any]:
 
     if not path.is_file():
         return {}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"expected a JSON object in {path}")
+    return value
+
+
+def read_required_json(path: Path) -> dict[str, Any]:
+    """Read a required JSON mapping."""
+
+    if not path.is_file():
+        raise FileNotFoundError(f"required JSON artifact does not exist: {path}")
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError(f"expected a JSON object in {path}")
@@ -521,6 +606,259 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         y=0.997,
     )
     figure.tight_layout(rect=(0.0, 0.095, 1.0, 0.975), h_pad=1.8, w_pad=1.5)
+    return figure
+
+
+def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
+    """Show why the visual pilot stopped, without implying official-test evidence."""
+
+    history = inputs["calibration_history"]
+    summary = inputs["calibration_summary"]
+    required_history = {"epoch", "train_loss", "validation_loss"}
+    missing_history = required_history - set(history)
+    if missing_history:
+        raise ValueError(f"calibration history is missing columns: {sorted(missing_history)}")
+    metrics = summary.get("metrics")
+    if not isinstance(metrics, dict):
+        raise ValueError("calibration summary has no metrics mapping")
+    failed_gates = tuple(sorted(summary.get("failed_gates", [])))
+    expected_failed = tuple(sorted(CALIBRATION_NO_GO_FAILED_GATES))
+    if (
+        summary.get("decision") != "no_go"
+        or summary.get("seed") != 904
+        or summary.get("official_test_loaded") is not False
+        or summary.get("visual_sequence_evaluation") != "not_run_by_prespecified_stopping_rule"
+        or failed_gates != expected_failed
+        or summary.get("total_gates") != 22
+        or summary.get("passed_gates") != 21
+    ):
+        raise ValueError("calibration summary differs from the validated seed-904 no-go")
+
+    metric_names = {
+        "reported_best_epoch",
+        "rotation_central_main_normalized_mse",
+        "rotation_edge_main_normalized_mse",
+        "translation_central_main_normalized_mse",
+        "translation_edge_main_normalized_mse",
+        "rotation_edge_to_central_main_mse_ratio",
+        "translation_edge_to_central_main_mse_ratio",
+        "rotation_main_normalized_mse",
+        "translation_main_normalized_mse",
+        "identity_rotation_normalized_mse",
+        "identity_translation_normalized_mse",
+    }
+    missing_metrics = metric_names - set(metrics)
+    if missing_metrics:
+        raise ValueError(f"calibration summary is missing metrics: {sorted(missing_metrics)}")
+
+    figure = plt.figure(figsize=(13.2, 7.7))
+    grid = figure.add_gridspec(2, 3, height_ratios=(1.0, 1.05), hspace=0.48, wspace=0.35)
+    history_axis = figure.add_subplot(grid[0, :2])
+    gate_axis = figure.add_subplot(grid[0, 2])
+    position_axis = figure.add_subplot(grid[1, 0])
+    ratio_axis = figure.add_subplot(grid[1, 1])
+    primitive_axis = figure.add_subplot(grid[1, 2])
+
+    history_axis.plot(
+        history["epoch"],
+        history["train_loss"],
+        color="#0072B2",
+        label="Training loss",
+    )
+    history_axis.plot(
+        history["epoch"],
+        history["validation_loss"],
+        color="#D55E00",
+        linestyle="--",
+        label="Validation loss",
+    )
+    best_epoch = int(metrics["reported_best_epoch"])
+    best_rows = history.loc[history["epoch"] == best_epoch, "validation_loss"]
+    if len(best_rows) != 1:
+        raise ValueError("reported calibration best epoch is absent or duplicated in history")
+    history_axis.axvline(best_epoch, color="#555555", linestyle=":", linewidth=1.2)
+    history_axis.scatter(
+        [best_epoch],
+        [float(best_rows.iloc[0])],
+        color="#D55E00",
+        edgecolor="white",
+        zorder=3,
+    )
+    history_axis.annotate(
+        f"best epoch {best_epoch}",
+        (best_epoch, float(best_rows.iloc[0])),
+        xytext=(8, 10),
+        textcoords="offset points",
+        fontsize=8,
+    )
+    history_axis.set_xlabel("Epoch")
+    history_axis.set_ylabel("Normalized pair-training loss")
+    history_axis.set_yscale("log")
+    history_axis.set_title("Development training and validation history")
+    history_axis.legend(loc="best")
+
+    gate_axis.axis("off")
+    gate_axis.set_title("Prespecified gate outcome", loc="left")
+    gate_axis.text(
+        0.02,
+        0.82,
+        "NO-GO",
+        transform=gate_axis.transAxes,
+        color="#B43C2E",
+        fontsize=21,
+        weight="bold",
+    )
+    gate_axis.text(
+        0.02,
+        0.65,
+        "21 / 22 gates passed",
+        transform=gate_axis.transAxes,
+        fontsize=12,
+        weight="bold",
+    )
+    gate_axis.text(
+        0.02,
+        0.49,
+        "Failed: translation edge / central\nnormalized MSE ratio > 2",
+        transform=gate_axis.transAxes,
+        fontsize=8.5,
+        color="#B43C2E",
+    )
+    gate_axis.text(
+        0.02,
+        0.26,
+        "Official test not loaded by the reported\n"
+        "calibration or a final/evidential visual runner.",
+        transform=gate_axis.transAxes,
+        fontsize=8.2,
+    )
+    gate_axis.text(
+        0.02,
+        0.09,
+        "No official-test endpoint was produced;\nvisual sequence evaluation stopped.",
+        transform=gate_axis.transAxes,
+        fontsize=8.2,
+        weight="bold",
+    )
+
+    primitives = ("Rotation", "Translation")
+    x_values = np.arange(2)
+    central = np.array(
+        [
+            metrics["rotation_central_main_normalized_mse"],
+            metrics["translation_central_main_normalized_mse"],
+        ],
+        dtype=float,
+    )
+    edge = np.array(
+        [
+            metrics["rotation_edge_main_normalized_mse"],
+            metrics["translation_edge_main_normalized_mse"],
+        ],
+        dtype=float,
+    )
+    position_axis.bar(x_values - 0.18, central, width=0.36, label="Central", color="#56B4E9")
+    position_axis.bar(x_values + 0.18, edge, width=0.36, label="Edge", color="#D55E00")
+    position_axis.set_xticks(x_values, primitives)
+    position_axis.set_yscale("log")
+    position_axis.set_ylabel("Main normalized MSE")
+    position_axis.set_title("Position-stratified primitive error")
+    position_axis.legend(loc="best")
+
+    ratios = np.array(
+        [
+            metrics["rotation_edge_to_central_main_mse_ratio"],
+            metrics["translation_edge_to_central_main_mse_ratio"],
+        ],
+        dtype=float,
+    )
+    ratio_axis.bar(
+        x_values,
+        ratios,
+        color=["#0072B2", "#B43C2E"],
+        edgecolor="white",
+    )
+    ratio_axis.axhline(2.0, color="#111111", linestyle="--", linewidth=1.4)
+    ratio_axis.text(
+        0.98,
+        2.0,
+        "frozen maximum = 2",
+        transform=ratio_axis.get_yaxis_transform(),
+        ha="right",
+        va="bottom",
+        fontsize=7.5,
+        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1.0},
+    )
+    for index, value in enumerate(ratios):
+        ratio_axis.text(index, value, f"{value:.2f}", ha="center", va="bottom", fontsize=8)
+    ratio_axis.set_xticks(x_values, primitives)
+    ratio_axis.set_ylabel("Edge / central normalized MSE")
+    ratio_axis.set_title("Frozen position-generalization gate")
+    set_nonnegative_limits(ratio_axis, pd.Series([*ratios, 2.0]))
+
+    learned = np.array(
+        [
+            metrics["rotation_main_normalized_mse"],
+            metrics["translation_main_normalized_mse"],
+        ],
+        dtype=float,
+    )
+    identity = np.array(
+        [
+            metrics["identity_rotation_normalized_mse"],
+            metrics["identity_translation_normalized_mse"],
+        ],
+        dtype=float,
+    )
+    primitive_axis.bar(
+        x_values - 0.18,
+        learned,
+        width=0.36,
+        label="Learned encoder",
+        color="#0072B2",
+    )
+    primitive_axis.bar(
+        x_values + 0.18,
+        identity,
+        width=0.36,
+        label="Identity predictor",
+        color="#999999",
+    )
+    primitive_axis.set_xticks(x_values, primitives)
+    primitive_axis.set_yscale("log")
+    primitive_axis.set_ylabel("Main normalized MSE")
+    primitive_axis.set_title("Primitive learning check")
+    primitive_axis.legend(loc="best")
+
+    for label, axis in zip("abcde", figure.axes, strict=True):
+        axis.text(
+            -0.06,
+            1.08,
+            label,
+            transform=axis.transAxes,
+            fontsize=12,
+            weight="bold",
+            ha="right",
+            va="top",
+        )
+    figure.suptitle(
+        "Seed-904 MNIST development calibration: prespecified no-go",
+        fontsize=14,
+        weight="bold",
+        y=0.995,
+    )
+    figure.text(
+        0.5,
+        0.006,
+        "Calibration used only an official-training split (50k train / 10k validation). "
+        "The diagnostic pool has 2,048 pairs per primitive; position bars use the frozen "
+        "central/edge radial subsets. No test or sequence-level visual claim is made.",
+        ha="center",
+        va="bottom",
+        fontsize=7.5,
+        color="#444444",
+    )
+    figure.subplots_adjust(top=0.91, bottom=0.12)
     return figure
 
 
