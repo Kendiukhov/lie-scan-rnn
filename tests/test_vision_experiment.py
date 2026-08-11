@@ -1,26 +1,31 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 import torch
 from torch import nn
 
 import lie_scan.vision_experiment as experiment
-from lie_scan.groups import compose, from_angle_translation
+from lie_scan.groups import compose, from_angle_translation, inverse
 from lie_scan.metrics import per_sequence_pose_metrics
 from lie_scan.scan import serial_prefix
 from lie_scan.synthetic import VelocityRegime, sample_control_batch, sample_repeated_word_batch
 from lie_scan.vision import act_image, render_pose_sequence
 from lie_scan.vision_experiment import (
+    COVARIANCE_RESULT_COLUMNS,
     IMAGE_METRIC_COLUMNS,
     MNIST_VELOCITY_REGIMES,
     POSE_METRIC_COLUMNS,
     RESULT_COLUMNS,
     balanced_pose_regression_loss,
     build_rendered_sequences,
+    evaluate_dynamic_frame_covariance,
     evaluate_vision_sequences,
     load_mnist_splits,
     local_link_diagnostics,
     sample_rendered_sequences,
+    sample_time_varying_frame_changes,
     stratified_split_indices,
     train_pair_transition_encoder,
 )
@@ -245,6 +250,33 @@ def test_local_link_diagnostics_expose_position_and_primitive_errors() -> None:
     assert diagnostics["link_translation_error"].tolist() == pytest.approx([0.0, 0.05])
 
 
+def test_time_varying_frame_changes_are_reproducible_and_bounded() -> None:
+    frame_changes = sample_time_varying_frame_changes(
+        batch_size=3,
+        num_frames=7,
+        rotation_range=(-math.radians(4.0), math.radians(4.0)),
+        translation_range=(-0.02, 0.02),
+        seed=101,
+        dtype=torch.float64,
+    )
+    repeated = sample_time_varying_frame_changes(
+        batch_size=3,
+        num_frames=7,
+        rotation_range=(-math.radians(4.0), math.radians(4.0)),
+        translation_range=(-0.02, 0.02),
+        seed=101,
+        dtype=torch.float64,
+    )
+
+    assert frame_changes.shape == (3, 7, 4)
+    assert frame_changes.dtype == torch.float64
+    torch.testing.assert_close(frame_changes, repeated)
+    angles = torch.atan2(frame_changes[..., 1], frame_changes[..., 0])
+    assert angles.abs().max() <= math.radians(4.0)
+    assert frame_changes[..., 2:4].abs().max() <= 0.02
+    assert not torch.equal(frame_changes[:, 0], frame_changes[:, 1])
+
+
 class _ConstantPairEncoder(experiment.PairTransitionEncoder):
     """Tiny constant encoder that makes early-stopping behavior inexpensive to test."""
 
@@ -317,6 +349,23 @@ class _FixedLinkEncoder(nn.Module):
         self.call_count += 1
         assert previous.shape[0] == self.links.numel() // 4
         return self.links.reshape(-1, 4)
+
+
+class _QueuedLinkEncoder(nn.Module):
+    """Return prespecified links for the original and transformed frame batches."""
+
+    def __init__(self, original_links: torch.Tensor, transformed_links: torch.Tensor) -> None:
+        super().__init__()
+        self.register_buffer("original_links", original_links)
+        self.register_buffer("transformed_links", transformed_links)
+        self.call_count = 0
+
+    def forward(self, previous: torch.Tensor, following: torch.Tensor) -> torch.Tensor:
+        del following
+        links = self.original_links if self.call_count == 0 else self.transformed_links
+        self.call_count += 1
+        assert previous.shape[0] == links.numel() // 4
+        return links.reshape(-1, 4)
 
 
 class _RecordingSerialAggregator(nn.Module):
@@ -403,6 +452,130 @@ def test_evaluation_shares_links_and_returns_tidy_pose_and_image_rows() -> None:
     assert oracle_scan["final_landmark_rmse"].max() < 1e-12
     assert oracle_scan["final_image_mse"].max() < 1e-12
     assert oracle_scan["final_foreground_iou"].min() == 1.0
+
+
+def test_dynamic_frame_covariance_has_oracle_floor_and_direct_render_audit() -> None:
+    programs = sample_repeated_word_batch(
+        batch_size=2,
+        num_words=1,
+        parity="even",
+        velocity_regime=VelocityRegime((8.0,), (0.055,)),
+        seed=43,
+    )
+    sequences = build_rendered_sequences(
+        _asymmetric_images(2),
+        torch.tensor([1, 7]),
+        programs,
+        seed=43,
+        canvas_size=21,
+        condition="even",
+        velocity_regime="mnist_train",
+    )
+    frame_changes = sample_time_varying_frame_changes(
+        batch_size=2,
+        num_frames=sequences.sequence_length + 1,
+        rotation_range=(-math.radians(4.0), math.radians(4.0)),
+        translation_range=(-0.02, 0.02),
+        seed=47,
+        dtype=sequences.links.dtype,
+    )
+    transformed_links = compose(
+        frame_changes[:, 1:],
+        compose(sequences.links, inverse(frame_changes[:, :-1])),
+    )
+    encoder = _QueuedLinkEncoder(
+        sequences.links.to(torch.float32),
+        transformed_links.to(torch.float32),
+    )
+
+    rows = evaluate_dynamic_frame_covariance(
+        sequences,
+        frame_changes,
+        encoder=encoder,
+        batch_size=8,
+        device="cpu",
+    )
+
+    assert encoder.call_count == 2
+    assert tuple(rows.columns) == COVARIANCE_RESULT_COLUMNS
+    assert len(rows) == 2 * sequences.num_sequences
+    assert set(rows["link_tier"]) == {"oracle_link", "learned_link"}
+    assert set(rows["pose_frame"]) == {"relative_dynamic_frame"}
+    pose_columns = [
+        column for column in COVARIANCE_RESULT_COLUMNS if column.startswith(("local_", "prefix_"))
+    ]
+    oracle = rows.query("link_tier == 'oracle_link'")
+    learned = rows.query("link_tier == 'learned_link'")
+    assert oracle[pose_columns].max().max() < 1e-12
+    assert learned[pose_columns].max().max() < 2e-6
+    assert (rows["raster_path_mse"] > 0).all()
+    assert (rows["raster_path_relative_residual"] > 0).all()
+    assert (
+        rows.groupby("sequence_id")[
+            [
+                "raster_path_mse",
+                "raster_final_mse",
+                "raster_path_relative_residual",
+                "raster_final_relative_residual",
+            ]
+        ]
+        .nunique()
+        .eq(1)
+        .all()
+        .all()
+    )
+
+
+@pytest.mark.skipif(
+    not getattr(torch.backends, "mps", None) or not torch.backends.mps.is_available(),
+    reason="MPS is unavailable",
+)
+def test_mps_dynamic_frame_covariance_keeps_float64_oracle_on_cpu() -> None:
+    programs = sample_repeated_word_batch(
+        batch_size=1,
+        num_words=1,
+        parity="odd",
+        velocity_regime=VelocityRegime((6.0,), (0.04,)),
+        seed=53,
+    )
+    sequences = build_rendered_sequences(
+        _asymmetric_images(1),
+        torch.tensor([5]),
+        programs,
+        seed=53,
+        canvas_size=19,
+    )
+    frame_changes = sample_time_varying_frame_changes(
+        batch_size=1,
+        num_frames=sequences.sequence_length + 1,
+        rotation_range=(-0.04, 0.04),
+        translation_range=(-0.01, 0.01),
+        seed=59,
+        dtype=torch.float64,
+    )
+    transformed_links = compose(
+        frame_changes[:, 1:],
+        compose(sequences.links, inverse(frame_changes[:, :-1])),
+    )
+    encoder = _QueuedLinkEncoder(
+        sequences.links.to(torch.float32),
+        transformed_links.to(torch.float32),
+    ).to("mps")
+
+    rows = evaluate_dynamic_frame_covariance(
+        sequences,
+        frame_changes,
+        encoder=encoder,
+        batch_size=1,
+        device="mps",
+    )
+
+    oracle = rows.query("link_tier == 'oracle_link'")
+    learned = rows.query("link_tier == 'learned_link'")
+    assert set(oracle["device"]) == {"cpu"}
+    assert set(oracle["pose_dtype"]) == {"float64"}
+    assert set(learned["device"]) == {"mps:0"}
+    assert set(learned["pose_dtype"]) == {"float32"}
 
 
 def test_primary_pose_metrics_use_absolute_canvas_poses() -> None:

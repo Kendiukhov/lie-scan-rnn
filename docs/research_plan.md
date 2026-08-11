@@ -121,6 +121,36 @@ Secondary endpoints are path landmark RMSE, translation error, wrapped rotation 
 and foreground intersection-over-union. Oracle-link evaluations on the identical sequences isolate
 algebraic from perceptual and interpolation error.
 
+### Held-out encoder covariance diagnostic
+
+Before the final MNIST run, we prespecified a direct test of the frozen pair encoder under the
+time-varying frame law rather than inferring encoder behavior from end-to-end tracking error. It
+uses official-test source digits in two conditions: in-support even-parity programs at length 12
+and joint order-plus-velocity OOD odd-parity programs at length 24, with 500 sequences per
+condition and encoder seed. These observations are diagnostic secondary endpoints and do not alter
+training, early stopping, or the primary endpoint.
+
+For every sequence and every absolute time index, including index zero, an independent frame
+change `q_t` is sampled. Its angle is uniform in `[-4, 4]` degrees and each normalized-coordinate
+translation component is independently uniform in `[-0.02, 0.02]`. If `p_t` is the original
+absolute canvas pose, the counterfactual frame is rendered once from the original padded digit at
+`q_t p_t`; transformed images are never generated recursively. The same frozen encoder is then
+applied once to all adjacent original pairs and once to all adjacent counterfactual pairs.
+
+For the learned tier, the local discrepancy compares the transformed-pair estimate `ahat'_t` with
+`q_t ahat_t q_{t-1}^{-1}`. Ordered estimated prefixes `Phat_t = ahat_t ... ahat_1` are separately
+compared with `q_t Phat_t q_0^{-1}`. The oracle tier substitutes exact links and reports the
+floating-point composition floor. For both local links and prefixes, each sequence records path
+mean and final wrapped-rotation error, translation error, and RMSE over the same eight fixed
+unit-radius body landmarks used elsewhere. These are covariance discrepancies conditional on the
+chosen coordinates; no bi-invariant Euclidean metric on `SE(2)` is assumed.
+
+Bilinear image resampling is not an exact group action. A separate raster diagnostic compares the
+direct counterfactual rendering at `q_t p_t` with a single rewarp `q_t` of the already rendered
+original frame. Path and final pixel MSE and target-normalized L2 residual are reported for indices
+1 through `T`, never labeled as latent equivariance error, and duplicated across link tiers only so
+each result row is self-contained.
+
 ## Equivariance and numerical audits
 
 - Compare parallel and serial products for random float64 paths through length 1,024.
@@ -170,3 +200,4 @@ same device, dtype, batch size, and sequence length.
 | 2026-08-11 | Balanced the MNIST pair loss by fixed rotation/translation scales; widened pair-position support; named MNIST velocity regimes; changed the primary pose endpoint from relative prefixes to absolute oracle-initialized poses; made control horizons compatible. | A blinded runner audit and a debug seed exposed loss imbalance, device coupling, and position-support confounds before final evaluation. | Two non-final seeds (901/902) were inspected for debugging; no final seeds or final metrics. |
 | 2026-08-11 | Made the frozen YAML the authoritative source for every synthetic and MNIST sequence-magnitude grid; separated continuous pair-training ranges from discrete sequence grids; added resolved-config snapshots and distinct encoder/sample seed columns; restarted the incomplete synthetic job. | A pre-outcome provenance audit found that numerically matching module defaults, rather than the YAML values, drove sequence sampling, and that the vision record's `seed` field held the schedule seed. | No final metric had been written or inspected. The aborted 2,064-second MPS interval remains in the compute ledger. |
 | 2026-08-11 | Added a last-written completion sentinel with file hashes and fail-closed table validation; restarted the synthetic job a second time. | A pre-outcome artifact audit showed that a crashed directory could otherwise be mistaken for a complete run and that the analysis needed exact protocol-cell and pairing checks. | No final metric had been written or inspected. The second aborted 162-second MPS interval also remains in the ledger. |
+| 2026-08-11 | Added a held-out dynamic-frame covariance diagnostic for the frozen MNIST link encoder, with prespecified small frame changes, an oracle tier, and a separate raster-action residual. | An adversarial pre-run review noted that the algebraic frame law had only been audited with oracle links; this diagnostic directly tests how much of that law survives learned visual link estimation. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |

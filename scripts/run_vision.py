@@ -31,10 +31,12 @@ from lie_scan.vision_experiment import (
     ImagePartition,
     build_rendered_sequences,
     estimate_adjacent_links,
+    evaluate_dynamic_frame_covariance,
     evaluate_vision_sequences,
     load_mnist_splits,
     local_link_diagnostics,
     sample_rendered_sequences,
+    sample_time_varying_frame_changes,
     tag_evaluation_records,
     train_pair_transition_encoder,
 )
@@ -78,6 +80,8 @@ def main() -> None:
     patience = 2 if arguments.smoke else vision["patience"]
     permutation_lengths = [6] if arguments.smoke else vision["sequence_lengths"]
     control_lengths = [4] if arguments.smoke else vision["control_sequence_lengths"]
+    covariance_config = vision["encoder_covariance"]
+    covariance_sequences = 4 if arguments.smoke else covariance_config["test_sequences"]
     velocity_regimes = {
         "mnist_train": VelocityRegime(
             tuple(vision["sequence_train_rotation_degrees"]),
@@ -109,6 +113,14 @@ def main() -> None:
                 "test_sequences_per_condition": test_sequences,
                 "permutation_lengths": list(permutation_lengths),
                 "control_lengths": list(control_lengths),
+                "encoder_covariance_sequences_per_condition": covariance_sequences,
+                "encoder_covariance_conditions": covariance_config["conditions"],
+                "encoder_covariance_frame_change_rotation_range_degrees": covariance_config[
+                    "frame_change_rotation_range_degrees"
+                ],
+                "encoder_covariance_frame_change_translation_range": covariance_config[
+                    "frame_change_translation_range"
+                ],
                 "max_epochs": max_epochs,
                 "patience": patience,
                 "velocity_regimes": {
@@ -155,6 +167,7 @@ def main() -> None:
     record_frames: list[pd.DataFrame] = []
     adjacent_frames: list[pd.DataFrame] = []
     diagnostic_frames: list[pd.DataFrame] = []
+    covariance_frames: list[pd.DataFrame] = []
 
     for seed in seeds:
         with ComputeInterval(
@@ -270,14 +283,36 @@ def main() -> None:
                     device=device,
                 )
             )
+            covariance_frames.append(
+                evaluate_encoder_covariance(
+                    fitted.encoder,
+                    splits.test,
+                    seed=seed,
+                    conditions=covariance_config["conditions"],
+                    sequences_per_condition=covariance_sequences,
+                    frame_change_rotation_range_degrees=tuple(
+                        covariance_config["frame_change_rotation_range_degrees"]
+                    ),
+                    frame_change_translation_range=tuple(
+                        covariance_config["frame_change_translation_range"]
+                    ),
+                    canvas_size=vision["canvas_size"],
+                    initial_translation_range=tuple(vision["sequence_initial_translation"]),
+                    batch_size=vision["batch_size"],
+                    device=device,
+                    velocity_regimes=velocity_regimes,
+                )
+            )
 
     all_records = pd.concat(record_frames, ignore_index=True)
     all_histories = pd.concat(histories, ignore_index=True)
     all_adjacent = pd.concat(adjacent_frames, ignore_index=True)
     all_diagnostics = pd.concat(diagnostic_frames, ignore_index=True)
+    all_covariance = pd.concat(covariance_frames, ignore_index=True)
     write_dataframe(arguments.output / "per_sequence.csv.gz", all_records)
     write_dataframe(arguments.output / "adjacent_swap.csv.gz", all_adjacent)
     write_dataframe(arguments.output / "link_diagnostics.csv.gz", all_diagnostics)
+    write_dataframe(arguments.output / "encoder_covariance.csv.gz", all_covariance)
     write_dataframe(arguments.output / "encoder_history.csv", all_histories)
     write_json(arguments.output / "environment.json", manifest)
     write_json(
@@ -446,6 +481,79 @@ def evaluate_adjacent_swaps(
                                 }
                             )
                         )
+    return pd.concat(frames, ignore_index=True)
+
+
+def evaluate_encoder_covariance(
+    encoder: torch.nn.Module,
+    test_partition: ImagePartition,
+    *,
+    seed: int,
+    conditions: list[dict[str, str | int]],
+    sequences_per_condition: int,
+    frame_change_rotation_range_degrees: tuple[float, float],
+    frame_change_translation_range: tuple[float, float],
+    canvas_size: int,
+    initial_translation_range: tuple[float, float],
+    batch_size: int,
+    device: str,
+    velocity_regimes: dict[str, VelocityRegime],
+) -> pd.DataFrame:
+    """Run prespecified dynamic-frame covariance checks on official-test digits."""
+
+    frames: list[pd.DataFrame] = []
+    for condition_index, specification in enumerate(conditions):
+        name = str(specification["name"])
+        program = str(specification["program"])
+        velocity_regime = str(specification["velocity_regime"])
+        sequence_length = int(specification["sequence_length"])
+        if program not in {"even", "odd"} or sequence_length % 6:
+            raise ValueError(
+                "encoder covariance conditions must use even/odd programs with lengths "
+                f"divisible by six, got {specification!r}"
+            )
+        sample_seed = seed * 3_000_017 + condition_index * 30_013 + sequence_length
+        frame_seed = seed * 4_000_037 + condition_index * 40_009 + sequence_length
+        sequences = sample_rendered_sequences(
+            test_partition.images,
+            test_partition.labels,
+            condition=program,
+            batch_size=sequences_per_condition,
+            num_blocks=sequence_length // 6,
+            velocity_regime=velocity_regime,
+            seed=sample_seed,
+            canvas_size=canvas_size,
+            initial_translation_range=initial_translation_range,
+            base_indices=test_partition.base_indices,
+            velocity_regimes=velocity_regimes,
+        )
+        frame_changes = sample_time_varying_frame_changes(
+            batch_size=sequences_per_condition,
+            num_frames=sequence_length + 1,
+            rotation_range=tuple(
+                math.radians(value) for value in frame_change_rotation_range_degrees
+            ),
+            translation_range=frame_change_translation_range,
+            seed=frame_seed,
+            dtype=sequences.links.dtype,
+            device=sequences.links.device,
+        )
+        records = evaluate_dynamic_frame_covariance(
+            sequences,
+            frame_changes,
+            encoder=encoder,
+            batch_size=batch_size,
+            device=device,
+            include_oracle=True,
+        )
+        records = tag_evaluation_records(
+            records,
+            encoder_seed=seed,
+            evaluation_condition=name,
+            sample_seed=sample_seed,
+        )
+        records.insert(records.columns.get_loc("sample_seed") + 1, "frame_seed", frame_seed)
+        frames.append(records)
     return pd.concat(frames, ignore_index=True)
 
 

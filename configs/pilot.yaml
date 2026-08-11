@@ -41,6 +41,19 @@ mnist:
   control_sequence_lengths: [4, 12, 24]
   encoder_initial_translation: [-0.45, 0.45]
   sequence_initial_translation: [-0.10, 0.10]
+  encoder_covariance:
+    test_sequences: 500
+    frame_change_rotation_range_degrees: [-4.0, 4.0]
+    frame_change_translation_range: [-0.02, 0.02]
+    conditions:
+      - name: iid
+        program: even
+        velocity_regime: mnist_train
+        sequence_length: 12
+      - name: joint_ood
+        program: odd
+        velocity_regime: mnist_extrapolation
+        sequence_length: 24
   rotation_loss_scale_degrees: 12.0
   translation_loss_scale: 0.08
   batch_size: 128

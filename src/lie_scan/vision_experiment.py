@@ -24,9 +24,11 @@ import pandas as pd
 import torch
 from torch import nn
 
-from lie_scan.groups import compose, from_angle_translation
+from lie_scan.groups import compose, from_angle_translation, inverse
 from lie_scan.metrics import (
+    image_mse,
     landmark_rmse,
+    normalized_equivariance_residual,
     per_sequence_image_metrics,
     per_sequence_pose_metrics,
     translation_error,
@@ -48,6 +50,7 @@ from lie_scan.synthetic import (
 from lie_scan.vision import (
     FramePairBatch,
     PairTransitionEncoder,
+    act_image,
     encode_adjacent_pairs,
     pad_to_canvas,
     render_pose_sequence,
@@ -107,6 +110,31 @@ RESULT_COLUMNS = (
     *POSE_METRIC_COLUMNS,
     *IMAGE_METRIC_COLUMNS,
     *DECOMPOSITION_METRIC_COLUMNS,
+)
+COVARIANCE_POSE_METRIC_COLUMNS = tuple(
+    f"{scope}_{metric}" for scope in ("local", "prefix") for metric in POSE_METRIC_COLUMNS
+)
+COVARIANCE_RASTER_METRIC_COLUMNS = (
+    "raster_path_mse",
+    "raster_final_mse",
+    "raster_path_relative_residual",
+    "raster_final_relative_residual",
+)
+COVARIANCE_RESULT_COLUMNS = (
+    "sequence_id",
+    "base_index",
+    "digit_label",
+    "condition",
+    "velocity_regime",
+    "seed",
+    "sequence_length",
+    "link_tier",
+    "device",
+    "pose_dtype",
+    "pose_frame",
+    "raster_comparison",
+    *COVARIANCE_POSE_METRIC_COLUMNS,
+    *COVARIANCE_RASTER_METRIC_COLUMNS,
 )
 
 
@@ -413,6 +441,186 @@ def local_link_diagnostics(
             "rotation" if value else "translation" for value in is_rotation.detach().cpu().tolist()
         ]
     return pd.DataFrame(diagnostics)
+
+
+def sample_time_varying_frame_changes(
+    *,
+    batch_size: int,
+    num_frames: int,
+    rotation_range: tuple[float, float],
+    translation_range: tuple[float, float],
+    seed: int,
+    dtype: torch.dtype = torch.float64,
+    device: torch.device | str = "cpu",
+) -> torch.Tensor:
+    """Sample independent absolute frame changes ``q_t`` for every sequence and time.
+
+    Angles and both normalized-coordinate translation components are sampled independently and
+    uniformly from the supplied closed intervals.  Sampling occurs on CPU for reproducibility and
+    the resulting valid ``SE(2)`` poses are moved to ``device`` only after construction.
+    """
+
+    _validate_positive_int("batch_size", batch_size)
+    _validate_positive_int("num_frames", num_frames)
+    _validate_interval("rotation_range", rotation_range)
+    _validate_interval("translation_range", translation_range)
+    if not dtype.is_floating_point:
+        raise TypeError(f"dtype must be floating point, got {dtype}")
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    angles = _cpu_uniform(
+        (batch_size, num_frames),
+        rotation_range,
+        dtype=dtype,
+        generator=generator,
+    )
+    translations = _cpu_uniform(
+        (batch_size, num_frames, 2),
+        translation_range,
+        dtype=dtype,
+        generator=generator,
+    )
+    return from_angle_translation(angles, translations).to(device)
+
+
+def evaluate_dynamic_frame_covariance(
+    sequences: RenderedSequenceBatch,
+    frame_changes: torch.Tensor,
+    *,
+    encoder: nn.Module | None = None,
+    batch_size: int = 128,
+    device: torch.device | str | None = None,
+    include_oracle: bool = True,
+) -> pd.DataFrame:
+    r"""Evaluate the two-endpoint covariance law on directly rendered frame sequences.
+
+    If the original absolute digit pose is ``p_t``, the counterfactual frame is rendered directly
+    from the source digit at ``q_t p_t``.  The observed transformed link is compared with
+    ``q_t \hat a_t q_{t-1}^{-1}``, where ``\hat a_t`` is the link obtained from the original pair.
+    Ordered prefixes are compared with ``q_t \hat P_t q_0^{-1}``.  Oracle and learned tiers share
+    the same ``q_t`` and pixels.
+
+    Bilinear rasterization is not a group representation.  Its separate diagnostic compares the
+    direct rendering at ``q_t p_t`` with a single rewarp of the already rendered original frame by
+    ``q_t``; it is duplicated across link tiers solely to keep every row self-contained.
+    """
+
+    _validate_positive_int("batch_size", batch_size)
+    expected_change_shape = (
+        sequences.num_sequences,
+        sequences.sequence_length + 1,
+        4,
+    )
+    if frame_changes.shape != expected_change_shape:
+        raise ValueError(
+            f"frame_changes must have shape {expected_change_shape}, "
+            f"got {tuple(frame_changes.shape)}"
+        )
+    if not frame_changes.is_floating_point():
+        raise TypeError("frame_changes must have a floating-point dtype")
+    if not include_oracle and encoder is None:
+        raise ValueError("covariance evaluation needs include_oracle=True or an encoder")
+
+    all_absolute_poses = torch.cat(
+        (sequences.initial_poses[:, None], sequences.absolute_target_poses),
+        dim=1,
+    )
+    render_changes = frame_changes.to(
+        device=all_absolute_poses.device,
+        dtype=all_absolute_poses.dtype,
+    )
+    transformed_absolute_poses = compose(render_changes, all_absolute_poses)
+    transformed_frames = render_pose_sequence(
+        sequences.source_images,
+        transformed_absolute_poses,
+    )
+    rewarped_frames = act_image(
+        frame_changes.to(device=sequences.frames.device, dtype=sequences.frames.dtype),
+        sequences.frames,
+    )
+    direct_path = transformed_frames[:, 1:]
+    rewarped_path = rewarped_frames[:, 1:]
+    raster_mse = image_mse(rewarped_path, direct_path)
+    raster_relative = normalized_equivariance_residual(
+        rewarped_path,
+        direct_path,
+        feature_dims=(-3, -2, -1),
+    )
+    raster_metrics = {
+        "raster_path_mse": raster_mse.mean(dim=-1),
+        "raster_final_mse": raster_mse[:, -1],
+        "raster_path_relative_residual": raster_relative.mean(dim=-1),
+        "raster_final_relative_residual": raster_relative[:, -1],
+    }
+
+    exact_transformed_poses = transformed_absolute_poses.to(
+        device=sequences.links.device,
+        dtype=sequences.links.dtype,
+    )
+    # Derive the oracle counterfactual links independently from absolute poses.  Computing them
+    # from the covariance formula itself would make the local oracle residual tautologically zero.
+    exact_transformed_links = compose(
+        exact_transformed_poses[:, 1:],
+        inverse(exact_transformed_poses[:, :-1]),
+    )
+    tiers: list[tuple[str, torch.Tensor, torch.Tensor]] = []
+    if include_oracle:
+        tiers.append(("oracle_link", sequences.links, exact_transformed_links))
+    if encoder is not None:
+        encoder_device = torch.device(device) if device is not None else _module_device(encoder)
+        encoder.to(encoder_device)
+        original_estimates = estimate_adjacent_links(
+            encoder,
+            sequences.frames,
+            batch_size=batch_size,
+            device=encoder_device,
+        )
+        transformed_estimates = estimate_adjacent_links(
+            encoder,
+            transformed_frames,
+            batch_size=batch_size,
+            device=encoder_device,
+        )
+        tiers.append(("learned_link", original_estimates, transformed_estimates))
+
+    records: list[dict[str, int | float | str]] = []
+    with torch.no_grad():
+        for link_tier, original_links, observed_transformed_links in tiers:
+            tier_changes = frame_changes.to(
+                device=original_links.device,
+                dtype=original_links.dtype,
+            )
+            expected_transformed_links = compose(
+                tier_changes[:, 1:],
+                compose(original_links, inverse(tier_changes[:, :-1])),
+            )
+            original_prefixes = parallel_prefix(original_links)
+            observed_transformed_prefixes = parallel_prefix(observed_transformed_links)
+            expected_transformed_prefixes = compose(
+                tier_changes[:, 1:],
+                compose(original_prefixes, inverse(tier_changes[:, :1])),
+            )
+            local_metrics = per_sequence_pose_metrics(
+                observed_transformed_links,
+                expected_transformed_links,
+            )
+            prefix_metrics = per_sequence_pose_metrics(
+                observed_transformed_prefixes,
+                expected_transformed_prefixes,
+            )
+            tier_metrics = {
+                **{f"local_{name}": values for name, values in local_metrics.items()},
+                **{f"prefix_{name}": values for name, values in prefix_metrics.items()},
+                **raster_metrics,
+            }
+            _append_covariance_records(
+                records,
+                sequences=sequences,
+                link_tier=link_tier,
+                prediction_device=str(original_links.device),
+                prediction_dtype=str(original_links.dtype).removeprefix("torch."),
+                metrics=tier_metrics,
+            )
+    return pd.DataFrame.from_records(records, columns=COVARIANCE_RESULT_COLUMNS)
 
 
 def train_pair_transition_encoder(
@@ -1210,6 +1418,45 @@ def _append_metric_records(
                     *POSE_METRIC_COLUMNS,
                     *IMAGE_METRIC_COLUMNS,
                     *DECOMPOSITION_METRIC_COLUMNS,
+                )
+            }
+        )
+        records.append(record)
+
+
+def _append_covariance_records(
+    records: list[dict[str, int | float | str]],
+    *,
+    sequences: RenderedSequenceBatch,
+    link_tier: str,
+    prediction_device: str,
+    prediction_dtype: str,
+    metrics: Mapping[str, torch.Tensor],
+) -> None:
+    metric_values = {name: values.detach().cpu().tolist() for name, values in metrics.items()}
+    labels = sequences.digit_labels.detach().cpu().tolist()
+    base_indices = sequences.base_indices.detach().cpu().tolist()
+    for sequence_index in range(sequences.num_sequences):
+        record: dict[str, int | float | str] = {
+            "sequence_id": sequence_index,
+            "base_index": int(base_indices[sequence_index]),
+            "digit_label": int(labels[sequence_index]),
+            "condition": sequences.condition,
+            "velocity_regime": sequences.velocity_regime,
+            "seed": sequences.seed,
+            "sequence_length": sequences.sequence_length,
+            "link_tier": link_tier,
+            "device": prediction_device,
+            "pose_dtype": prediction_dtype,
+            "pose_frame": "relative_dynamic_frame",
+            "raster_comparison": "single_rewarp_vs_direct_source_render",
+        }
+        record.update(
+            {
+                name: float(metric_values[name][sequence_index])
+                for name in (
+                    *COVARIANCE_POSE_METRIC_COLUMNS,
+                    *COVARIANCE_RASTER_METRIC_COLUMNS,
                 )
             }
         )
