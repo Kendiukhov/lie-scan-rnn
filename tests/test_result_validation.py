@@ -21,6 +21,7 @@ from lie_scan.result_validation import (
     SYNTHETIC_REQUIRED_FILES,
     VISION_REQUIRED_FILES,
     _device_matches_runtime,
+    _require_nested_close,
     _validate_encoder_covariance,
     _validate_exact_sequence_ids,
     _validate_recorded_git_status,
@@ -44,6 +45,21 @@ def test_device_matching_accepts_implicit_accelerator_zero_only() -> None:
     assert not _device_matches_runtime("cuda:1", "cuda")
     assert not _device_matches_runtime("cpu", "mps")
     assert not _device_matches_runtime("not-a-device", "mps")
+
+
+def test_nested_evidence_comparison_allows_csv_roundtrip_but_rejects_drift() -> None:
+    _require_nested_close(
+        {"metric": 1.2345672, "near_zero": 8.0e-10},
+        {"metric": 1.2345670, "near_zero": 0.0},
+        "calibration evidence",
+    )
+
+    with pytest.raises(ValueError, match="differs from recomputed evidence"):
+        _require_nested_close(
+            {"metric": 1.2347},
+            {"metric": 1.2345},
+            "calibration evidence",
+        )
 
 
 def test_encoder_covariance_validation_is_paired_and_oracle_exact() -> None:

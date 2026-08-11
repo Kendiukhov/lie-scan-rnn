@@ -2484,7 +2484,7 @@ def _require_equal(actual: Any, expected: Any, label: str) -> None:
 
 
 def _require_nested_close(actual: Any, expected: Any, label: str) -> None:
-    """Compare recomputed JSON-like evidence, allowing only serialization-scale float error."""
+    """Compare recomputed evidence within float32-to-CSV aggregation precision."""
 
     if isinstance(expected, dict):
         if not isinstance(actual, dict) or set(actual) != set(expected):
@@ -2509,8 +2509,8 @@ def _require_nested_close(actual: Any, expected: Any, label: str) -> None:
             or not np.isclose(
                 float(actual),
                 float(expected),
-                rtol=1e-9,
-                atol=1e-12,
+                rtol=5e-7,
+                atol=1e-9,
             )
         ):
             raise ValueError(f"{label} differs from recomputed evidence")
