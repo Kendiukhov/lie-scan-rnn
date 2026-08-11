@@ -171,6 +171,14 @@ class MNISTSplits:
 
 
 @dataclass(frozen=True)
+class MNISTTrainValidation:
+    """Train and validation tensors derived only from the official training partition."""
+
+    train: ImagePartition
+    validation: ImagePartition
+
+
+@dataclass(frozen=True)
 class EncoderTrainingResult:
     """The best early-stopped encoder and its per-epoch loss history."""
 
@@ -313,6 +321,54 @@ def stratified_split_indices(
     return train_indices, validation_indices
 
 
+def load_mnist_train_validation(
+    root: str | PathLike[str],
+    *,
+    split_seed: int = 0,
+    train_size: int = 50_000,
+    validation_size: int = 10_000,
+    download: bool = False,
+    dataset_factory: Callable[..., Any] | None = None,
+) -> MNISTTrainValidation:
+    """Load a deterministic split without instantiating the official test dataset.
+
+    This deliberately narrower loader is for calibration and model-selection code.  Its return
+    type has no test field, so callers cannot accidentally inspect official-test images after
+    loading.  ``dataset_factory`` follows the ``torchvision.datasets.MNIST`` constructor and is an
+    injection point for offline tests.
+    """
+
+    if dataset_factory is None:
+        # Keep torchvision optional at module import time; pure tensor experiments need not import
+        # its compiled image operators.
+        from torchvision.datasets import MNIST
+
+        dataset_factory = MNIST
+
+    official_train = dataset_factory(root=str(root), train=True, download=download)
+    train_images, train_labels = _extract_mnist_tensors(official_train)
+    train_indices, validation_indices = stratified_split_indices(
+        train_labels,
+        train_size=train_size,
+        validation_size=validation_size,
+        seed=split_seed,
+    )
+    return MNISTTrainValidation(
+        train=ImagePartition(
+            images=train_images.index_select(0, train_indices),
+            labels=train_labels.index_select(0, train_indices),
+            base_indices=train_indices,
+            official_partition="train",
+        ),
+        validation=ImagePartition(
+            images=train_images.index_select(0, validation_indices),
+            labels=train_labels.index_select(0, validation_indices),
+            base_indices=validation_indices,
+            official_partition="train",
+        ),
+    )
+
+
 def load_mnist_splits(
     root: str | PathLike[str],
     *,
@@ -337,31 +393,21 @@ def load_mnist_splits(
 
         dataset_factory = MNIST
 
-    official_train = dataset_factory(root=str(root), train=True, download=download)
-    official_test = dataset_factory(root=str(root), train=False, download=download)
-    train_images, train_labels = _extract_mnist_tensors(official_train)
-    test_images, test_labels = _extract_mnist_tensors(official_test)
-    train_indices, validation_indices = stratified_split_indices(
-        train_labels,
+    train_validation = load_mnist_train_validation(
+        root,
+        split_seed=split_seed,
         train_size=train_size,
         validation_size=validation_size,
-        seed=split_seed,
+        download=download,
+        dataset_factory=dataset_factory,
     )
+    official_test = dataset_factory(root=str(root), train=False, download=download)
+    test_images, test_labels = _extract_mnist_tensors(official_test)
     test_indices = torch.arange(test_labels.numel(), dtype=torch.int64)
 
     return MNISTSplits(
-        train=ImagePartition(
-            images=train_images.index_select(0, train_indices),
-            labels=train_labels.index_select(0, train_indices),
-            base_indices=train_indices,
-            official_partition="train",
-        ),
-        validation=ImagePartition(
-            images=train_images.index_select(0, validation_indices),
-            labels=train_labels.index_select(0, validation_indices),
-            base_indices=validation_indices,
-            official_partition="train",
-        ),
+        train=train_validation.train,
+        validation=train_validation.validation,
         test=ImagePartition(
             images=test_images,
             labels=test_labels,
