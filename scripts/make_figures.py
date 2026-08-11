@@ -89,7 +89,7 @@ def vision_condition_label(condition: str) -> str:
         program_label = {"even": "Even path", "odd": "Odd path"}[program]
         magnitude_label = {
             "mnist_train": "in-support magnitudes",
-            "mnist_interpolation": "interior magnitudes",
+            "mnist_interior": "interior magnitudes",
             "mnist_extrapolation": "extrapolated magnitudes",
         }[magnitude_regime]
         return f"{program_label}, {magnitude_label}"
@@ -110,7 +110,7 @@ def vision_condition_short_label(condition: str) -> str:
     program_label = {"even": "Even", "odd": "Odd"}[program]
     magnitude_label = {
         "mnist_train": "support",
-        "mnist_interpolation": "interior",
+        "mnist_interior": "interior",
         "mnist_extrapolation": "extrapolated",
     }[magnitude_regime]
     return f"{program_label}/{magnitude_label}"
