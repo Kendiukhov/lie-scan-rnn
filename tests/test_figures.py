@@ -50,6 +50,19 @@ def test_per_digit_summary_weights_seeds_not_rows() -> None:
     assert summary.loc[0, "seed_count"] == 2
 
 
+def test_architecture_figure_distinguishes_prefix_from_absolute_pose() -> None:
+    figures = _figures_module()
+    figure = figures.architecture_figure()
+
+    try:
+        all_text = " ".join(text.get_text() for axis in figure.axes for text in axis.texts)
+        assert "$P_t=a_t\\cdots a_1$" in all_text
+        assert "$p_t=P_t p_0$" in all_text
+        assert figure.get_size_inches()[0] <= 7.25
+    finally:
+        figures.plt.close(figure)
+
+
 def test_visual_condition_labels_describe_paths_and_magnitudes() -> None:
     figures = _figures_module()
     condition = figures.vision_condition_for("odd", "mnist_extrapolation")
@@ -210,6 +223,8 @@ def test_calibration_no_go_figure_discloses_failure_and_test_stop() -> None:
         all_text = " ".join(text.get_text() for axis in figure.axes for text in axis.texts)
         assert "21 / 22" in all_text
         assert "not loaded by the reported" in all_text
+        assert "gate-bypassing smoke" in all_text
+        assert "No official-test endpoint was produced" not in all_text
         assert any(line.get_ydata()[0] == pytest.approx(2.0) for line in figure.axes[3].lines)
     finally:
         figures.plt.close(figure)

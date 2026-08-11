@@ -32,12 +32,12 @@ from lie_scan.result_validation import (
 # methods remain distinguishable in grayscale and for readers with color-vision deficits.
 METHOD_STYLE = {
     "lie_scan": ("Lie-Scan", "#0072B2", "o", "-"),
-    "bch2": ("BCH (2nd order)", "#E69F00", "s", "--"),
-    "factorized": ("Factorized R + T", "#D55E00", "^", "-."),
+    "bch2": ("BCH-2", "#E69F00", "s", "--"),
+    "factorized": ("Factorized", "#D55E00", "^", "-."),
     "lie_additive": ("Lie-additive", "#CC79A7", "D", ":"),
     "gru": ("GRU", "#009E73", "v", "--"),
-    "independent_flow_gru": ("Independent-flow GRU", "#56B4E9", "P", "-."),
-    "learned_pose_composer": ("Learned composer", "#7A5C00", "X", ":"),
+    "independent_flow_gru": ("Indep.-flow GRU", "#56B4E9", "P", "-."),
+    "learned_pose_composer": ("Composer", "#7A5C00", "X", ":"),
     "serial": ("Serial composition", "#111111", "+", "-"),
 }
 METHOD_ORDER = tuple(METHOD_STYLE)
@@ -301,14 +301,14 @@ def read_required_json(path: Path) -> dict[str, Any]:
 
 
 def configure_style() -> None:
-    """Apply a compact, accessible style suitable for two-column paper figures."""
+    """Apply an accessible style at the manuscript's final full-column width."""
 
     plt.rcParams.update(
         {
             "font.family": "DejaVu Sans",
-            "font.size": 9.0,
-            "axes.titlesize": 10.5,
-            "axes.labelsize": 9.5,
+            "font.size": 8.0,
+            "axes.titlesize": 9.0,
+            "axes.labelsize": 8.5,
             "axes.titleweight": "bold",
             "axes.spines.top": False,
             "axes.spines.right": False,
@@ -318,9 +318,9 @@ def configure_style() -> None:
             "grid.linewidth": 0.6,
             "grid.alpha": 0.7,
             "legend.frameon": False,
-            "legend.fontsize": 8.0,
-            "lines.linewidth": 1.8,
-            "lines.markersize": 5.5,
+            "legend.fontsize": 7.5,
+            "lines.linewidth": 1.5,
+            "lines.markersize": 4.8,
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "savefig.facecolor": "white",
@@ -332,7 +332,7 @@ def configure_style() -> None:
 def architecture_figure() -> Figure:
     """Show the data path and the boundary of the conditional exactness claim."""
 
-    figure, axis = plt.subplots(figsize=(11.5, 4.7))
+    figure, axis = plt.subplots(figsize=(7.2, 3.1))
     axis.set_xlim(0.0, 12.0)
     axis.set_ylim(0.0, 5.1)
     axis.axis("off")
@@ -406,7 +406,7 @@ def architecture_figure() -> Figure:
         2.05,
         1.2,
         1.2,
-        "Prefixes\n$p_t=a_t\\cdots a_1$",
+        "Prefixes\n$P_t=a_t\\cdots a_1$",
         face="#DCEEFF",
         edge="#0072B2",
     )
@@ -416,7 +416,7 @@ def architecture_figure() -> Figure:
         1.8,
         1.85,
         1.7,
-        "Pose / image\nreadout\n$\\rho(p_t)x_0$",
+        "Pose / image\nreadout\n$p_t=P_t p_0$\n$\\rho(p_t)x_{\\rm ref}$",
         face="#FFF2CC",
         edge="#A67600",
         linestyle="--",
@@ -473,7 +473,7 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
     summary = inputs["synthetic_summary"]
     raw = inputs["synthetic_raw"]
     adjacent = inputs["synthetic_adjacent"]
-    figure, axes = plt.subplots(2, 2, figsize=(12.0, 8.2))
+    figure, axes = plt.subplots(2, 2, figsize=(7.2, 5.2))
 
     joint = filter_rows(summary, condition="joint")
     plot_error_by_length(
@@ -538,7 +538,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     summary = inputs["synthetic_summary"]
     require_exact_values(summary, "condition", SYNTHETIC_CONDITIONS, "synthetic conditions")
     methods = methods_in(summary)
-    figure, axes = plt.subplots(4, 2, figsize=(12.5, 12.2), sharex=True, sharey=True)
+    figure, axes = plt.subplots(4, 2, figsize=(7.2, 9.0), sharex=True, sharey=True)
     lengths = sorted(int(value) for value in summary["sequence_length"].unique())
     plotted = summary.loc[summary["method"].isin(methods)]
     upper = plotted["final_landmark_rmse_mean"] + plotted["final_landmark_rmse_seed_std"]
@@ -596,7 +596,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         "The serial implementation is omitted because it duplicates Lie-Scan algebraically.",
         ha="center",
         va="bottom",
-        fontsize=7.4,
+        fontsize=7.5,
         color="#444444",
     )
     figure.suptitle(
@@ -651,7 +651,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     if missing_metrics:
         raise ValueError(f"calibration summary is missing metrics: {sorted(missing_metrics)}")
 
-    figure = plt.figure(figsize=(13.2, 7.7))
+    figure = plt.figure(figsize=(7.2, 4.8))
     grid = figure.add_gridspec(2, 3, height_ratios=(1.0, 1.05), hspace=0.48, wspace=0.35)
     history_axis = figure.add_subplot(grid[0, :2])
     gate_axis = figure.add_subplot(grid[0, 2])
@@ -735,7 +735,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     gate_axis.text(
         0.02,
         0.09,
-        "No official-test endpoint was produced;\nvisual sequence evaluation stopped.",
+        "Only a gate-bypassing smoke endpoint exists;\n"
+        "full-scale/evidential evaluation stopped.",
         transform=gate_axis.transAxes,
         fontsize=8.2,
         weight="bold",
@@ -852,7 +853,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         0.006,
         "Calibration used only an official-training split (50k train / 10k validation). "
         "The diagnostic pool has 2,048 pairs per primitive; position bars use the frozen "
-        "central/edge radial subsets. No test or sequence-level visual claim is made.",
+        "central/edge radial subsets. A separate gate-bypassing smoke is plumbing-only, "
+        "not scientific evidence.",
         ha="center",
         va="bottom",
         fontsize=7.5,
@@ -1579,7 +1581,7 @@ def numerical_figure(inputs: dict[str, Any]) -> Figure:
     """Plot observed timing and annotate numerical and rasterization audits."""
 
     timing = inputs["benchmark"]
-    figure, axes = plt.subplots(2, 2, figsize=(11.5, 7.8))
+    figure, axes = plt.subplots(2, 2, figsize=(7.2, 5.0))
     plot_timing(axes[0, 0], timing, "forward", "Forward pass")
     plot_timing(axes[0, 1], timing, "forward_backward", "Forward + backward")
     plot_speedup(axes[1, 0], timing)
