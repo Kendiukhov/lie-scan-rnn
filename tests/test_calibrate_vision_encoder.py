@@ -11,6 +11,12 @@ import pytest
 import torch
 import yaml
 
+from lie_scan.calibration import (
+    GATE_SPECIFICATION,
+    evaluate_calibration_gates,
+    recompute_calibration,
+    summarize_calibration,
+)
 from lie_scan.provenance import validate_complete_artifact
 from lie_scan.vision import PairTransitionEncoder
 from lie_scan.vision_experiment import (
@@ -119,30 +125,81 @@ def test_frozen_configuration_rejects_drift() -> None:
 
     resolved = calibration.resolve_calibration_config(
         source,
-        seed=903,
+        seed=904,
         device="cpu",
         diagnostic_pairs_per_primitive=2_048,
     )
 
-    assert resolved["runtime"]["seed"] == 903
+    assert calibration.CALIBRATION_SEED == 904
+    assert resolved["runtime"]["seed"] == 904
     assert resolved["runtime"]["diagnostic_pairs_per_primitive"] == 2_048
     assert resolved["runtime"]["train_pairs_per_epoch"] == 30_000
+    assert resolved["runtime"]["max_epochs"] == 80
+    assert resolved["runtime"]["patience"] == 10
+    assert calibration.FROZEN_MNIST_TRAINING_CONFIG == {
+        "canvas_size": 64,
+        "train_pairs_per_epoch": 30_000,
+        "validation_pairs": 5_000,
+        "pair_train_rotation_range_degrees": [4.0, 12.0],
+        "pair_train_translation_range": [0.03, 0.08],
+        "encoder_initial_translation": [-0.45, 0.45],
+        "rotation_loss_scale_degrees": 12.0,
+        "translation_loss_scale": 0.08,
+        "batch_size": 128,
+        "max_epochs": 80,
+        "patience": 10,
+        "learning_rate": 0.001,
+    }
+    assert resolved["follow_up_amendment"] == calibration.FOLLOW_UP_AMENDMENT
+    assert resolved["follow_up_amendment"]["predecessor_seed"] == 903
+    assert resolved["follow_up_amendment"]["changed_fields"] == {
+        "max_epochs": {"before": 40, "after": 80},
+        "patience": {"before": 6, "after": 10},
+    }
     drifted = yaml.safe_load(yaml.safe_dump(source))
-    drifted["mnist"]["max_epochs"] = 41
+    drifted["mnist"]["max_epochs"] = 79
     with pytest.raises(ValueError, match="frozen MNIST calibration configuration"):
         calibration.resolve_calibration_config(
             drifted,
+            seed=904,
+            device="cpu",
+            diagnostic_pairs_per_primitive=2_048,
+        )
+    with pytest.raises(ValueError, match="seed 904"):
+        calibration.resolve_calibration_config(
+            source,
             seed=903,
             device="cpu",
             diagnostic_pairs_per_primitive=2_048,
         )
-    with pytest.raises(ValueError, match="seed 903"):
-        calibration.resolve_calibration_config(
-            source,
-            seed=11,
-            device="cpu",
-            diagnostic_pairs_per_primitive=2_048,
-        )
+
+
+def test_follow_up_keeps_every_gate_threshold_unchanged() -> None:
+    assert GATE_SPECIFICATION == {
+        "identity_loss_scale_ratio": {"minimum": 0.80, "maximum": 1.25},
+        "primitive_main_mse_ratio_to_identity": {"maximum": 0.75},
+        "primitive_cross_talk_normalized_mse": {"maximum": 0.10},
+        "rotation_sign_accuracy": {"minimum": 0.75},
+        "translation_direction_cosine_mean": {"minimum": 0.50},
+        "output_saturation_fraction": {"maximum": 0.001, "bound_fraction": 0.95},
+        "retained_mass": {"first_percentile_minimum": 0.98, "minimum": 0.90},
+        "position_support": {
+            "primitives": ["rotation", "translation"],
+            "central_radius_maximum": 0.20,
+            "edge_radius_minimum": 0.45,
+            "minimum_examples_per_primitive_and_region": 200,
+        },
+        "position_generalization": {
+            "per_primitive_edge_to_central_main_mse_ratio_maximum": 2.0,
+            "each_primitive_edge_must_beat_its_identity_baseline": True,
+        },
+        "training": {
+            "validation_to_train_ratio_at_best_maximum": 2.0,
+            "late_window_epochs": 5,
+            "late_best_epoch_window": 3,
+            "material_slope_fraction_per_epoch": 0.005,
+        },
+    }
 
 
 def test_prespecified_calibration_gates_pass_and_fail_closed() -> None:
@@ -163,7 +220,7 @@ def test_prespecified_calibration_gates_pass_and_fail_closed() -> None:
         diagnostics,
         reported_best_epoch=2,
         reported_best_validation_loss=0.25,
-        max_epochs=40,
+        max_epochs=80,
     )
     report = calibration.evaluate_calibration_gates(metrics)
 
@@ -181,7 +238,7 @@ def test_prespecified_calibration_gates_pass_and_fail_closed() -> None:
         nonfinite,
         reported_best_epoch=2,
         reported_best_validation_loss=0.25,
-        max_epochs=40,
+        max_epochs=80,
     )
     failed_report = calibration.evaluate_calibration_gates(failed_metrics)
     assert failed_report["decision"] == "no_go"
@@ -211,7 +268,7 @@ def test_position_gates_reject_primitive_specific_edge_failure() -> None:
         diagnostics,
         reported_best_epoch=2,
         reported_best_validation_loss=0.25,
-        max_epochs=40,
+        max_epochs=80,
     )
     report = calibration.evaluate_calibration_gates(metrics)
 
@@ -230,7 +287,7 @@ def test_diagnostics_map_local_positions_to_official_validation_indices() -> Non
         PairTransitionEncoder(),
         validation_images,
         validation_base_indices=official_indices,
-        seed=903,
+        seed=904,
         device="cpu",
         pairs_per_primitive=4,
         batch_size=2,
@@ -356,7 +413,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
         diagnostics,
         reported_best_epoch=1,
         reported_best_validation_loss=0.25,
-        max_epochs=40,
+        max_epochs=80,
     )
     gate_report = calibration.evaluate_calibration_gates(metrics)
     output = tmp_path / "calibration"
@@ -371,7 +428,10 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
 
     calibration.write_completed_artifact(
         output,
-        resolved_config={"runtime": {"seed": 903}},
+        resolved_config={
+            "runtime": {"seed": 904, "max_epochs": 80, "patience": 10},
+            "follow_up_amendment": calibration.FOLLOW_UP_AMENDMENT,
+        },
         environment={"git_revision": "deadbeef"},
         dataset_manifest={"official_partition_loaded": "train"},
         split_indices=split_indices,
@@ -390,17 +450,53 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
         "primitive_diagnostics.csv.gz",
         "calibration_metrics.json",
         "gate_report.json",
-        "checkpoints/seed-903_encoder.pt",
+        "checkpoints/seed-904_encoder.pt",
     )
     complete = validate_complete_artifact(output, required_files=required)
     assert {record["path"] for record in complete["files"]} == set(required)
     assert complete["gate_decision"] == "go"
+    assert complete["calibration_seed"] == 904
+    assert complete["follow_up_amendment"] == calibration.FOLLOW_UP_AMENDMENT
+    assert complete["checkpoint"] == {
+        "path": "checkpoints/seed-904_encoder.pt",
+        "best_epoch": 1,
+        "best_validation_loss": 0.25,
+    }
     assert (output / "COMPLETE.json").stat().st_mtime_ns >= max(
         path.stat().st_mtime_ns
         for path in output.rglob("*")
         if path.is_file() and path.name != "COMPLETE.json"
     )
     assert json.loads((output / "gate_report.json").read_text())["decision"] == "go"
+    checkpoint = torch.load(
+        output / "checkpoints" / "seed-904_encoder.pt",
+        map_location="cpu",
+        weights_only=True,
+    )
+    assert checkpoint["calibration_seed"] == 904
+    assert checkpoint["training_horizon"] == {"max_epochs": 80, "patience": 10}
+    assert checkpoint["best_epoch"] == 1
+    assert checkpoint["best_validation_loss"] == pytest.approx(0.25)
+
+    mismatched_metrics = dict(metrics)
+    mismatched_metrics["reported_best_epoch"] = 2
+    invalid_output = tmp_path / "invalid_calibration"
+    with pytest.raises(ValueError, match="checkpoint selection metadata"):
+        calibration.write_completed_artifact(
+            invalid_output,
+            resolved_config={
+                "runtime": {"seed": 904, "max_epochs": 80, "patience": 10},
+                "follow_up_amendment": calibration.FOLLOW_UP_AMENDMENT,
+            },
+            environment={"git_revision": "deadbeef"},
+            dataset_manifest={"official_partition_loaded": "train"},
+            split_indices=split_indices,
+            fitted=fitted,
+            diagnostics=diagnostics,
+            metrics=mismatched_metrics,
+            gate_report=gate_report,
+        )
+    assert not invalid_output.exists()
 
     with pytest.raises(FileExistsError, match="refusing to overwrite"):
         calibration.write_completed_artifact(
@@ -414,3 +510,36 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
             metrics=metrics,
             gate_report=gate_report,
         )
+
+
+def test_importable_helper_recomputes_metrics_and_gate_report() -> None:
+    calibration = _calibration_module()
+    assert calibration.summarize_calibration is summarize_calibration
+    assert calibration.evaluate_calibration_gates is evaluate_calibration_gates
+    history = pd.DataFrame(
+        {
+            "epoch": [1, 2, 3],
+            "train_loss": [0.5, 0.2, 0.25],
+            "validation_loss": [0.6, 0.25, 0.3],
+        }
+    )
+    diagnostics = _passing_diagnostics()
+
+    recomputed = recompute_calibration(
+        history,
+        diagnostics,
+        reported_best_epoch=2,
+        reported_best_validation_loss=0.25,
+        max_epochs=80,
+    )
+
+    expected_metrics = summarize_calibration(
+        history,
+        diagnostics,
+        reported_best_epoch=2,
+        reported_best_validation_loss=0.25,
+        max_epochs=80,
+    )
+    assert recomputed["metrics"] == expected_metrics
+    assert recomputed["gate_report"] == evaluate_calibration_gates(expected_metrics)
+    assert recomputed["gate_report"]["decision"] == "go"

@@ -67,8 +67,8 @@ mnist:
   rotation_loss_scale_degrees: 12.0
   translation_loss_scale: 0.08
   batch_size: 128
-  max_epochs: 40
-  patience: 6
+  max_epochs: 80
+  patience: 10
   learning_rate: 0.001
 
 statistics:
