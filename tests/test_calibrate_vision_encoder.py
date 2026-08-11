@@ -15,6 +15,8 @@ from lie_scan.provenance import validate_complete_artifact
 from lie_scan.vision import PairTransitionEncoder
 from lie_scan.vision_experiment import (
     EncoderTrainingResult,
+    ImagePartition,
+    MNISTTrainValidation,
     load_mnist_train_validation,
 )
 
@@ -57,6 +59,25 @@ def _passing_diagnostics(rows_per_primitive: int = 400) -> pd.DataFrame:
             )
         )
     return pd.concat(frames, ignore_index=True)
+
+
+def _small_partitions() -> MNISTTrainValidation:
+    train_images = torch.arange(6 * 7 * 7, dtype=torch.float32).reshape(6, 1, 7, 7) / 255.0
+    validation_images = torch.arange(4 * 7 * 7, dtype=torch.float32).reshape(4, 1, 7, 7) / 255.0
+    return MNISTTrainValidation(
+        train=ImagePartition(
+            images=train_images,
+            labels=torch.tensor([0, 1, 2, 3, 4, 5]),
+            base_indices=torch.tensor([8, 3, 11, 4, 9, 1]),
+            official_partition="train",
+        ),
+        validation=ImagePartition(
+            images=validation_images,
+            labels=torch.tensor([6, 7, 8, 9]),
+            base_indices=torch.tensor([13, 2, 15, 7]),
+            official_partition="train",
+        ),
+    )
 
 
 def test_train_validation_loader_never_instantiates_official_test_partition() -> None:
@@ -149,8 +170,9 @@ def test_prespecified_calibration_gates_pass_and_fail_closed() -> None:
     assert report["decision"] == "go"
     assert report["passed"] is True
     assert all(gate["passed"] for gate in report["gates"].values())
-    assert metrics["central_example_count"] == 400
-    assert metrics["edge_example_count"] == 400
+    for primitive in ("rotation", "translation"):
+        assert metrics[f"{primitive}_central_example_count"] == 200
+        assert metrics[f"{primitive}_edge_example_count"] == 200
 
     nonfinite = diagnostics.copy()
     nonfinite.loc[0, "main_normalized_squared_error"] = np.nan
@@ -164,6 +186,150 @@ def test_prespecified_calibration_gates_pass_and_fail_closed() -> None:
     failed_report = calibration.evaluate_calibration_gates(failed_metrics)
     assert failed_report["decision"] == "no_go"
     assert failed_report["gates"]["finite_values"]["passed"] is False
+
+
+def test_position_gates_reject_primitive_specific_edge_failure() -> None:
+    calibration = _calibration_module()
+    diagnostics = _passing_diagnostics()
+    is_rotation = diagnostics["primitive"].eq("rotation")
+    is_edge = diagnostics["initial_radius"].ge(0.45)
+    diagnostics["identity_main_normalized_squared_error"] = 0.50
+    diagnostics.loc[is_rotation & ~is_edge, "main_normalized_squared_error"] = 0.20
+    diagnostics.loc[is_rotation & is_edge, "main_normalized_squared_error"] = 0.55
+    diagnostics.loc[~is_rotation & ~is_edge, "main_normalized_squared_error"] = 0.20
+    diagnostics.loc[~is_rotation & is_edge, "main_normalized_squared_error"] = 0.05
+    history = pd.DataFrame(
+        {
+            "epoch": [1, 2, 3],
+            "train_loss": [0.5, 0.2, 0.25],
+            "validation_loss": [0.6, 0.25, 0.3],
+        }
+    )
+
+    metrics = calibration.summarize_calibration(
+        history,
+        diagnostics,
+        reported_best_epoch=2,
+        reported_best_validation_loss=0.25,
+        max_epochs=40,
+    )
+    report = calibration.evaluate_calibration_gates(metrics)
+
+    assert metrics["rotation_edge_main_normalized_mse"] == pytest.approx(0.55)
+    assert metrics["rotation_edge_identity_main_normalized_mse"] == pytest.approx(0.50)
+    assert report["decision"] == "no_go"
+    assert report["gates"]["rotation_edge_position_beats_identity"]["passed"] is False
+
+
+def test_diagnostics_map_local_positions_to_official_validation_indices() -> None:
+    calibration = _calibration_module()
+    validation_images = torch.rand(8, 1, 9, 9)
+    official_indices = torch.tensor([101, 207, 305, 411, 509, 603, 701, 809])
+
+    diagnostics = calibration.collect_primitive_diagnostics(
+        PairTransitionEncoder(),
+        validation_images,
+        validation_base_indices=official_indices,
+        seed=903,
+        device="cpu",
+        pairs_per_primitive=4,
+        batch_size=2,
+        canvas_size=17,
+        rotation_range=(0.08, 0.12),
+        translation_range=(0.03, 0.05),
+        initial_translation_range=(-0.1, 0.1),
+        rotation_scale=0.12,
+        translation_scale=0.05,
+    )
+
+    local_positions = torch.as_tensor(diagnostics["validation_index"].to_numpy())
+    expected_official = official_indices.index_select(0, local_positions)
+    assert diagnostics["official_validation_index"].tolist() == expected_official.tolist()
+
+
+def test_dataset_manifest_and_split_table_bind_indices_labels_and_pixels() -> None:
+    calibration = _calibration_module()
+    partitions = _small_partitions()
+
+    manifest = calibration._dataset_manifest(partitions)
+    split_indices = calibration._split_index_table(partitions)
+    mutated = _small_partitions()
+    mutated.train.images[0, 0, 0, 0] += 1.0
+    mutated_manifest = calibration._dataset_manifest(mutated)
+
+    assert manifest["train_images_sha256"] != mutated_manifest["train_images_sha256"]
+    assert manifest["validation_images_sha256"] == mutated_manifest["validation_images_sha256"]
+    assert set(split_indices["subset"]) == {"train", "validation"}
+    assert set(split_indices.query("subset == 'validation'")["official_index"]) == {13, 2, 15, 7}
+    assert len(split_indices) == 10
+
+
+def test_protected_dirty_paths_fail_while_artifact_changes_are_allowed() -> None:
+    calibration = _calibration_module()
+
+    calibration.validate_clean_calibration_environment(
+        {
+            "git_status_porcelain": (
+                "?? artifacts/runs/calibration/\n M paper/main.tex\n?? paper/build/main.pdf"
+            )
+        }
+    )
+    for dirty_entry in (
+        " M configs/pilot.yaml",
+        " M scripts/calibrate_vision_encoder.py",
+        " M src/lie_scan/vision.py",
+        "?? tests/test_untracked.py",
+        " M pyproject.toml",
+    ):
+        with pytest.raises(ValueError, match="uncommitted calibration inputs"):
+            calibration.validate_clean_calibration_environment(
+                {"git_status_porcelain": (f"?? artifacts/runs/calibration/\n{dirty_entry}")}
+            )
+    with pytest.raises(ValueError, match="uncommitted calibration inputs"):
+        calibration.validate_clean_calibration_environment(
+            {"git_status_porcelain": "R  src/old.py -> src/new.py"}
+        )
+
+
+def test_main_rejects_dirty_inputs_before_loading_mnist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calibration = _calibration_module()
+    config_path = tmp_path / "pilot.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "device": "cpu",
+                "dtype": "float32",
+                "seeds": [11, 29],
+                "mnist": calibration.FROZEN_MNIST_TRAINING_CONFIG,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        calibration,
+        "environment_manifest",
+        lambda **_kwargs: {"git_status_porcelain": " M src/lie_scan/vision.py"},
+    )
+
+    def fail_if_loaded(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("MNIST must not load when calibration inputs are dirty")
+
+    monkeypatch.setattr(calibration, "load_mnist_train_validation", fail_if_loaded)
+
+    with pytest.raises(ValueError, match="uncommitted calibration inputs"):
+        calibration.main(
+            [
+                "--output",
+                str(tmp_path / "calibration"),
+                "--config",
+                str(config_path),
+                "--device",
+                "cpu",
+            ]
+        )
 
 
 def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path) -> None:
@@ -194,12 +360,21 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
     )
     gate_report = calibration.evaluate_calibration_gates(metrics)
     output = tmp_path / "calibration"
+    split_indices = pd.DataFrame(
+        {
+            "subset": ["train", "validation"],
+            "official_partition": ["train", "train"],
+            "official_index": [1, 2],
+            "digit_label": [3, 4],
+        }
+    )
 
     calibration.write_completed_artifact(
         output,
         resolved_config={"runtime": {"seed": 903}},
         environment={"git_revision": "deadbeef"},
         dataset_manifest={"official_partition_loaded": "train"},
+        split_indices=split_indices,
         fitted=fitted,
         diagnostics=diagnostics,
         metrics=metrics,
@@ -210,6 +385,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
         "resolved_config.json",
         "environment.json",
         "dataset_manifest.json",
+        "mnist_split_indices.csv.gz",
         "encoder_history.csv",
         "primitive_diagnostics.csv.gz",
         "calibration_metrics.json",
@@ -232,6 +408,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
             resolved_config={},
             environment={},
             dataset_manifest={},
+            split_indices=split_indices,
             fitted=fitted,
             diagnostics=diagnostics,
             metrics=metrics,

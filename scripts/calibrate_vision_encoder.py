@@ -64,13 +64,14 @@ GATE_SPECIFICATION: dict[str, Any] = {
     "output_saturation_fraction": {"maximum": 0.001, "bound_fraction": 0.95},
     "retained_mass": {"first_percentile_minimum": 0.98, "minimum": 0.90},
     "position_support": {
+        "primitives": ["rotation", "translation"],
         "central_radius_maximum": 0.20,
         "edge_radius_minimum": 0.45,
-        "minimum_examples_each": 200,
+        "minimum_examples_per_primitive_and_region": 200,
     },
     "position_generalization": {
-        "edge_to_central_main_mse_ratio_maximum": 2.0,
-        "edge_must_beat_edge_identity": True,
+        "per_primitive_edge_to_central_main_mse_ratio_maximum": 2.0,
+        "each_primitive_edge_must_beat_its_identity_baseline": True,
     },
     "training": {
         "validation_to_train_ratio_at_best_maximum": 2.0,
@@ -84,6 +85,7 @@ DIAGNOSTIC_COLUMNS = (
     "primitive",
     "pair_id",
     "validation_index",
+    "official_validation_index",
     "initial_tx",
     "initial_ty",
     "initial_radius",
@@ -170,6 +172,7 @@ def collect_primitive_diagnostics(
     encoder: PairTransitionEncoder,
     validation_images: torch.Tensor,
     *,
+    validation_base_indices: torch.Tensor,
     seed: int,
     device: torch.device | str,
     pairs_per_primitive: int,
@@ -187,14 +190,17 @@ def collect_primitive_diagnostics(
         raise ValueError("pairs_per_primitive must be positive")
     if validation_images.ndim != 4 or validation_images.shape[0] == 0:
         raise ValueError("validation_images must have non-empty shape (N, C, H, W)")
+    if validation_base_indices.shape != (validation_images.shape[0],):
+        raise ValueError(
+            "validation_base_indices must map every validation image to its official index"
+        )
+    validation_base_indices = validation_base_indices.detach().cpu()
 
     compute_device = torch.device(device)
     encoder.eval()
     frames: list[pd.DataFrame] = []
     for primitive_index, primitive in enumerate(("rotation", "translation")):
-        index_generator = torch.Generator(device="cpu").manual_seed(
-            seed + 10_001 + primitive_index
-        )
+        index_generator = torch.Generator(device="cpu").manual_seed(seed + 10_001 + primitive_index)
         if pairs_per_primitive <= validation_images.shape[0]:
             selected = torch.randperm(
                 validation_images.shape[0],
@@ -207,6 +213,7 @@ def collect_primitive_diagnostics(
                 generator=index_generator,
             )
         source_images = validation_images.index_select(0, selected)
+        official_validation_indices = validation_base_indices.index_select(0, selected)
         motion_generator = torch.Generator(device="cpu").manual_seed(
             seed + 20_001 + primitive_index
         )
@@ -236,6 +243,7 @@ def collect_primitive_diagnostics(
             _primitive_diagnostic_frame(
                 primitive,
                 selected,
+                official_validation_indices,
                 source_images,
                 pairs.previous_frames,
                 pairs.next_frames,
@@ -301,17 +309,34 @@ def summarize_calibration(
     translation = diagnostics.loc[diagnostics["primitive"] == "translation"]
     rotation_identity = float(rotation["identity_main_normalized_squared_error"].mean())
     translation_identity = float(translation["identity_main_normalized_squared_error"].mean())
-    central = diagnostics.loc[
-        diagnostics["initial_radius"]
-        <= GATE_SPECIFICATION["position_support"]["central_radius_maximum"]
-    ]
-    edge = diagnostics.loc[
-        diagnostics["initial_radius"]
-        >= GATE_SPECIFICATION["position_support"]["edge_radius_minimum"]
-    ]
-    central_main = float(central["main_normalized_squared_error"].mean())
-    edge_main = float(edge["main_normalized_squared_error"].mean())
-    edge_identity = float(edge["identity_main_normalized_squared_error"].mean())
+    position_metrics: dict[str, float | int] = {}
+    position_support = GATE_SPECIFICATION["position_support"]
+    for primitive, primitive_rows in (
+        ("rotation", rotation),
+        ("translation", translation),
+    ):
+        central = primitive_rows.loc[
+            primitive_rows["initial_radius"] <= position_support["central_radius_maximum"]
+        ]
+        edge = primitive_rows.loc[
+            primitive_rows["initial_radius"] >= position_support["edge_radius_minimum"]
+        ]
+        central_main = float(central["main_normalized_squared_error"].mean())
+        edge_main = float(edge["main_normalized_squared_error"].mean())
+        edge_identity = float(edge["identity_main_normalized_squared_error"].mean())
+        position_metrics.update(
+            {
+                f"{primitive}_central_example_count": int(len(central)),
+                f"{primitive}_edge_example_count": int(len(edge)),
+                f"{primitive}_central_main_normalized_mse": central_main,
+                f"{primitive}_edge_main_normalized_mse": edge_main,
+                f"{primitive}_edge_identity_main_normalized_mse": edge_identity,
+                f"{primitive}_edge_to_central_main_mse_ratio": _safe_ratio(
+                    edge_main,
+                    central_main,
+                ),
+            }
+        )
 
     history_validation = history["validation_loss"].to_numpy(dtype=float)
     if history_validation.size and np.isfinite(history_validation).all():
@@ -349,9 +374,7 @@ def summarize_calibration(
         late_slope = float(np.polyfit(np.arange(late_window), late_values, deg=1)[0])
     else:
         late_slope = math.nan
-    reached_maximum_epoch = bool(
-        len(history) > 0 and int(history["epoch"].max()) >= max_epochs
-    )
+    reached_maximum_epoch = bool(len(history) > 0 and int(history["epoch"].max()) >= max_epochs)
     best_is_late = reported_best_epoch >= (
         max_epochs - int(training_specification["late_best_epoch_window"]) + 1
     )
@@ -373,9 +396,7 @@ def summarize_calibration(
         "identity_rotation_normalized_mse": rotation_identity,
         "identity_translation_normalized_mse": translation_identity,
         "identity_loss_scale_ratio": _safe_ratio(rotation_identity, translation_identity),
-        "rotation_main_normalized_mse": float(
-            rotation["main_normalized_squared_error"].mean()
-        ),
+        "rotation_main_normalized_mse": float(rotation["main_normalized_squared_error"].mean()),
         "translation_main_normalized_mse": float(
             translation["main_normalized_squared_error"].mean()
         ),
@@ -400,12 +421,7 @@ def summarize_calibration(
             diagnostics["minimum_retained_mass"].quantile(0.01)
         ),
         "retained_mass_minimum": float(diagnostics["minimum_retained_mass"].min()),
-        "central_example_count": int(len(central)),
-        "edge_example_count": int(len(edge)),
-        "central_main_normalized_mse": central_main,
-        "edge_main_normalized_mse": edge_main,
-        "edge_identity_main_normalized_mse": edge_identity,
-        "edge_to_central_main_mse_ratio": _safe_ratio(edge_main, central_main),
+        **position_metrics,
         "epochs_trained": int(len(history)),
         "reported_best_epoch": int(reported_best_epoch),
         "reported_best_validation_loss": float(reported_best_validation_loss),
@@ -440,9 +456,7 @@ def evaluate_calibration_gates(metrics: Mapping[str, Any]) -> dict[str, Any]:
         "identity_loss_scale_balance": _gate(
             metrics["identity_loss_scale_ratio"],
             f"{identity['minimum']} <= ratio <= {identity['maximum']}",
-            identity["minimum"]
-            <= metrics["identity_loss_scale_ratio"]
-            <= identity["maximum"],
+            identity["minimum"] <= metrics["identity_loss_scale_ratio"] <= identity["maximum"],
         ),
         "rotation_primitive_learning": _gate(
             metrics["rotation_main_mse_ratio_to_identity"],
@@ -472,8 +486,7 @@ def evaluate_calibration_gates(metrics: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "translation_direction": _gate(
             metrics["translation_direction_cosine_mean"],
-            "mean cosine >= "
-            f"{GATE_SPECIFICATION['translation_direction_cosine_mean']['minimum']}",
+            f"mean cosine >= {GATE_SPECIFICATION['translation_direction_cosine_mean']['minimum']}",
             metrics["translation_direction_cosine_mean"]
             >= GATE_SPECIFICATION["translation_direction_cosine_mean"]["minimum"],
         ),
@@ -486,39 +499,12 @@ def evaluate_calibration_gates(metrics: Mapping[str, Any]) -> dict[str, Any]:
         "visibility_first_percentile": _gate(
             metrics["retained_mass_first_percentile"],
             f"first percentile >= {retained['first_percentile_minimum']}",
-            metrics["retained_mass_first_percentile"]
-            >= retained["first_percentile_minimum"],
+            metrics["retained_mass_first_percentile"] >= retained["first_percentile_minimum"],
         ),
         "visibility_minimum": _gate(
             metrics["retained_mass_minimum"],
             f"minimum >= {retained['minimum']}",
             metrics["retained_mass_minimum"] >= retained["minimum"],
-        ),
-        "central_position_support": _gate(
-            metrics["central_example_count"],
-            f"count >= {position['minimum_examples_each']}",
-            metrics["central_example_count"] >= position["minimum_examples_each"],
-        ),
-        "edge_position_support": _gate(
-            metrics["edge_example_count"],
-            f"count >= {position['minimum_examples_each']}",
-            metrics["edge_example_count"] >= position["minimum_examples_each"],
-        ),
-        "edge_position_degradation": _gate(
-            metrics["edge_to_central_main_mse_ratio"],
-            "edge/central ratio <= "
-            f"{position_generalization['edge_to_central_main_mse_ratio_maximum']}",
-            metrics["edge_to_central_main_mse_ratio"]
-            <= position_generalization["edge_to_central_main_mse_ratio_maximum"],
-        ),
-        "edge_position_beats_identity": _gate(
-            {
-                "learned": metrics["edge_main_normalized_mse"],
-                "identity": metrics["edge_identity_main_normalized_mse"],
-            },
-            "edge learned main MSE < edge identity main MSE",
-            metrics["edge_main_normalized_mse"]
-            < metrics["edge_identity_main_normalized_mse"],
         ),
         "checkpoint_matches_history": _gate(
             metrics["reported_best_matches_history_minimum"],
@@ -537,6 +523,39 @@ def evaluate_calibration_gates(metrics: Mapping[str, Any]) -> dict[str, Any]:
             not bool(metrics["still_improving_at_training_limit"]),
         ),
     }
+    minimum_position_examples = position["minimum_examples_per_primitive_and_region"]
+    maximum_position_ratio = position_generalization[
+        "per_primitive_edge_to_central_main_mse_ratio_maximum"
+    ]
+    require_edge_identity_improvement = position_generalization[
+        "each_primitive_edge_must_beat_its_identity_baseline"
+    ]
+    for primitive in position["primitives"]:
+        central_count = metrics[f"{primitive}_central_example_count"]
+        edge_count = metrics[f"{primitive}_edge_example_count"]
+        edge_to_central_ratio = metrics[f"{primitive}_edge_to_central_main_mse_ratio"]
+        edge_main = metrics[f"{primitive}_edge_main_normalized_mse"]
+        edge_identity = metrics[f"{primitive}_edge_identity_main_normalized_mse"]
+        gates[f"{primitive}_central_position_support"] = _gate(
+            central_count,
+            f"count >= {minimum_position_examples} for {primitive}",
+            central_count >= minimum_position_examples,
+        )
+        gates[f"{primitive}_edge_position_support"] = _gate(
+            edge_count,
+            f"count >= {minimum_position_examples} for {primitive}",
+            edge_count >= minimum_position_examples,
+        )
+        gates[f"{primitive}_edge_position_degradation"] = _gate(
+            edge_to_central_ratio,
+            f"{primitive} edge/central ratio <= {maximum_position_ratio}",
+            edge_to_central_ratio <= maximum_position_ratio,
+        )
+        gates[f"{primitive}_edge_position_beats_identity"] = _gate(
+            {"learned": edge_main, "identity": edge_identity},
+            f"{primitive} edge learned main MSE < edge identity main MSE",
+            not require_edge_identity_improvement or edge_main < edge_identity,
+        )
     passed = all(gate["passed"] for gate in gates.values())
     return {
         "decision": "go" if passed else "no_go",
@@ -551,6 +570,7 @@ def write_completed_artifact(
     resolved_config: Mapping[str, Any],
     environment: Mapping[str, Any],
     dataset_manifest: Mapping[str, Any],
+    split_indices: pd.DataFrame,
     fitted: EncoderTrainingResult,
     diagnostics: pd.DataFrame,
     metrics: Mapping[str, Any],
@@ -564,6 +584,7 @@ def write_completed_artifact(
     write_json(output / "resolved_config.json", dict(resolved_config))
     write_json(output / "environment.json", dict(environment))
     write_json(output / "dataset_manifest.json", dict(dataset_manifest))
+    write_dataframe(output / "mnist_split_indices.csv.gz", split_indices)
     write_dataframe(output / "encoder_history.csv", fitted.history)
     write_dataframe(output / "primitive_diagnostics.csv.gz", diagnostics)
     write_json(output / "calibration_metrics.json", dict(metrics))
@@ -612,9 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
 
     if arguments.output.exists():
-        raise FileExistsError(
-            f"refusing to overwrite existing calibration: {arguments.output}"
-        )
+        raise FileExistsError(f"refusing to overwrite existing calibration: {arguments.output}")
     repository = Path(__file__).resolve().parents[1]
     source_config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
     requested_device = arguments.device or source_config["device"]
@@ -626,6 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         diagnostic_pairs_per_primitive=arguments.diagnostic_pairs_per_primitive,
     )
     environment = environment_manifest(repository=repository, config_path=arguments.config)
+    validate_clean_calibration_environment(environment)
 
     # This loader instantiates torchvision MNIST with train=True exactly once and has no test field.
     partitions = load_mnist_train_validation(
@@ -636,6 +656,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         download=arguments.download,
     )
     dataset_manifest = _dataset_manifest(partitions)
+    split_indices = _split_index_table(partitions)
     vision = source_config["mnist"]
     rotation_range = tuple(
         math.radians(value) for value in vision["pair_train_rotation_range_degrees"]
@@ -677,6 +698,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         diagnostics = collect_primitive_diagnostics(
             fitted.encoder,
             partitions.validation.images,
+            validation_base_indices=partitions.validation.base_indices,
             seed=arguments.seed,
             device=device,
             pairs_per_primitive=arguments.diagnostic_pairs_per_primitive,
@@ -702,6 +724,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         resolved_config=resolved_config,
         environment=environment,
         dataset_manifest=dataset_manifest,
+        split_indices=split_indices,
         fitted=fitted,
         diagnostics=diagnostics,
         metrics=metrics,
@@ -715,6 +738,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _primitive_diagnostic_frame(
     primitive: str,
     validation_indices: torch.Tensor,
+    official_validation_indices: torch.Tensor,
     source_images: torch.Tensor,
     previous_frames: torch.Tensor,
     next_frames: torch.Tensor,
@@ -735,10 +759,9 @@ def _primitive_diagnostic_frame(
         torch.cos(predicted_angles - target_angles),
     )
     rotation_error = angle_residual.square() / rotation_scale**2
-    translation_error = (
-        (predicted_translations - target_translations).square().sum(dim=-1)
-        / translation_scale**2
-    )
+    translation_error = (predicted_translations - target_translations).square().sum(
+        dim=-1
+    ) / translation_scale**2
     initial_translations = initial_poses[:, 2:4]
     initial_radius = torch.linalg.vector_norm(initial_translations, dim=-1)
 
@@ -774,6 +797,7 @@ def _primitive_diagnostic_frame(
             "primitive": primitive,
             "pair_id": np.arange(len(targets), dtype=np.int64),
             "validation_index": validation_indices.numpy(),
+            "official_validation_index": official_validation_indices.numpy(),
             "initial_tx": initial_translations[:, 0].numpy(),
             "initial_ty": initial_translations[:, 1].numpy(),
             "initial_radius": initial_radius.numpy(),
@@ -808,7 +832,58 @@ def _dataset_manifest(partitions: MNISTTrainValidation) -> dict[str, Any]:
         "validation_base_indices_sha256": _tensor_sha256(partitions.validation.base_indices),
         "train_labels_sha256": _tensor_sha256(partitions.train.labels),
         "validation_labels_sha256": _tensor_sha256(partitions.validation.labels),
+        "train_images_sha256": _tensor_sha256(partitions.train.images),
+        "validation_images_sha256": _tensor_sha256(partitions.validation.images),
+        "train_images_shape": list(partitions.train.images.shape),
+        "validation_images_shape": list(partitions.validation.images.shape),
+        "train_images_dtype": str(partitions.train.images.dtype),
+        "validation_images_dtype": str(partitions.validation.images.dtype),
     }
+
+
+def _split_index_table(partitions: MNISTTrainValidation) -> pd.DataFrame:
+    """Bind every calibration subset position to its official MNIST train example."""
+
+    frames = []
+    for subset, partition in (
+        ("train", partitions.train),
+        ("validation", partitions.validation),
+    ):
+        frames.append(
+            pd.DataFrame(
+                {
+                    "subset": subset,
+                    "subset_index": np.arange(len(partition), dtype=np.int64),
+                    "official_partition": partition.official_partition,
+                    "official_index": partition.base_indices.detach().cpu().numpy(),
+                    "digit_label": partition.labels.detach().cpu().numpy(),
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def validate_clean_calibration_environment(environment: Mapping[str, Any]) -> None:
+    """Reject uncommitted changes to software or configuration used by calibration."""
+
+    status = environment.get("git_status_porcelain")
+    if not isinstance(status, str):
+        raise ValueError("cannot verify clean calibration inputs: git status is unavailable")
+
+    protected_paths: set[str] = set()
+    protected_prefixes = ("configs/", "scripts/", "src/", "tests/")
+    for line in status.splitlines():
+        if len(line) < 4:
+            raise ValueError(f"cannot parse git status entry: {line!r}")
+        status_path = line[3:]
+        for candidate in status_path.split(" -> "):
+            normalized = candidate.strip().strip('"').removeprefix("./")
+            if normalized == "pyproject.toml" or normalized.startswith(protected_prefixes):
+                protected_paths.add(normalized)
+
+    if protected_paths:
+        formatted_paths = ", ".join(sorted(protected_paths))
+        raise ValueError(f"uncommitted calibration inputs: {formatted_paths}")
 
 
 def _tensor_sha256(value: torch.Tensor) -> str:
