@@ -160,7 +160,8 @@ def main() -> None:
             ],
         },
     )
-    checkpoint_root = repository / "artifacts" / "checkpoints" / arguments.output.name
+    # Keep fitted weights inside the immutable run so COMPLETE.json covers them.
+    checkpoint_root = arguments.output / "checkpoints"
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     ledger = repository / "artifacts" / "compute_ledger.csv"
     histories: list[pd.DataFrame] = []

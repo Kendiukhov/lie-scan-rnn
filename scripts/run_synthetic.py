@@ -158,7 +158,8 @@ def main() -> None:
     )
     write_json(arguments.output / "environment.json", manifest)
 
-    checkpoint_root = repository / "artifacts" / "checkpoints" / arguments.output.name
+    # Keep fitted weights inside the immutable run so COMPLETE.json covers them.
+    checkpoint_root = arguments.output / "checkpoints"
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     for (seed, model_name), model in experiment.models.items():
         torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
