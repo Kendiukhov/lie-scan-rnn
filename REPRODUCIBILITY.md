@@ -49,7 +49,7 @@ HTTP requests; the checked-in audit records document the separate source-by-sour
 | Algebra/raster audits | `artifacts/runs/algebra_audit_v3_final/` | `COMPLETE.json` |
 | Scan benchmark | `artifacts/runs/scan_benchmark_v2_final/` | `COMPLETE.json` |
 | Final no-go analysis | `artifacts/analysis/final_no_go/` | `COMPLETE.json` hashes all generated summaries |
-| Publication figures | `paper/figures/` | Five matching PDF/PNG figure pairs |
+| Publication figures | `paper/figures/` | Six matching PDF/PNG figure pairs |
 
 Every non-smoke run records its resolved configuration, package and platform metadata, Git
 revision, and wall-clock interval. The compute ledger retains successful, failed, and debugging

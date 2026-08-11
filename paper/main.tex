@@ -690,6 +690,7 @@ and, separately for rotation and translation, edge error below the identity pred
 than twice central error.  These are engineering acceptance thresholds, not population confidence
 statements.
 
+\enlargethispage{\baselineskip}
 Calibration seed 903 used the initially frozen 40-epoch maximum.  It failed two checks: training was
 still improving at the cap, and the translation edge/central ratio was 2.700.  Before any
 full-scale or evidential official-test sequence run, we made one disclosed amendment motivated only
@@ -697,7 +698,8 @@ by the first failure:
 increase the maximum to 80 epochs while keeping the architecture, data, loss, patience, all 22
 thresholds, and downstream protocol unchanged.  The amendment prescribed one fresh, disjoint seed
 (904) and required the visual study to stop after another no-go, with no further seeds or threshold
-changes.  Seed 904 stopped after 47 epochs; epoch 41 had the lowest validation loss, 0.008006.
+changes.  Seed 904 trained for 47 epochs and selected epoch 41.  Its minimum validation loss was
+0.008006.
 
 Had calibration passed, the frozen sequence protocol would have trained encoders and order-aware
 comparators at seeds 11, 23, and 47, shared each encoder's local links across all aggregators, and
@@ -948,15 +950,18 @@ absolute pair-gap errors are $2.30\times10^{-7}$ (\method), $0.1505$ (BCH-2), $0
 and $0.3085$ (GRU); at training magnitude the GRU instead narrowly beats BCH-2
 ($0.00884$ versus $0.01009$).
 
+\enlargethispage{\baselineskip}
 Length extrapolation does not change the exact-product conclusion but exposes another baseline
 crossover.  From lengths 6 to 96 on the joint shift, \method grows only from
 $7.61\times10^{-8}$ to $6.89\times10^{-7}$, while BCH-2 grows from $0.0564$ to $1.2026$,
 the GRU from $0.0836$ to $1.2793$, and the composer from $0.1288$ to $1.0435$; the composer is
-therefore better than BCH-2 only at the longest tested horizon.  The selected widths are all 128,
-with 51,588 GRU, 101,379 independent-flow-GRU, and 18,180 composer parameters.  Five of the nine
-selected learned runs reached the 60-epoch budget (GRU seeds 11 and 23, and all composer seeds), so
-their relative ranking retains an optimization-budget caveat; we did not extend training after
-seeing final results.
+therefore better than BCH-2 only at the longest tested horizon.  The selected widths are all 128.
+Parameter counts are 51,588 (GRU), 101,379 (independent-flow GRU), and 18,180 (composer).
+
+\pagebreak[4]
+Five of the nine selected learned runs reached the 60-epoch budget (GRU seeds 11 and 23, and all
+composer seeds), so their relative ranking retains an optimization-budget caveat; we did not extend
+training after seeing final results.
 
 \begin{figure}[t]
 \centering
@@ -1304,6 +1309,7 @@ Commuting controls & rotation-only; translation-only & in support & 4, 12, 24 \\
 \end{tabular}
 \end{table}
 
+\clearpage
 \section{Protocol provenance and reporting checklist}
 \label{app:checklist}
 
