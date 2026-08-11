@@ -225,15 +225,17 @@ size, and sequence length.
 
 ### Prespecified MNIST encoder calibration gate
 
-Before any final-seed MNIST training, run one non-final calibration at seed 903 using exactly the
-pair-training settings in `configs/pilot.yaml` (30,000 fresh training pairs per epoch, 5,000 fixed
-validation pairs, batch size 128, at most 40 epochs, patience 6, and learning rate 0.001). The
-calibration loader instantiates only the official MNIST training partition and makes the same
-deterministic 50,000/10,000 train/validation split used for model selection; it neither instantiates
-nor reads the official test partition. Diagnostics use 2,048 newly sampled validation pairs for
-each primitive, with the frozen 4--12 degree, 0.03--0.08 translation, and `[-0.45, 0.45]^2`
-starting-position ranges. This calibration is a go/no-go implementation check, not reported test
-evidence and not a source of endpoint tuning.
+Before any final-seed MNIST training, run the amended non-final calibration once at the fresh seed
+904 using exactly the pair-training settings in `configs/pilot.yaml` (30,000 fresh training pairs
+per epoch, 5,000 fixed validation pairs, batch size 128, at most 80 epochs, patience 6, and learning
+rate 0.001). The longer horizon is the only training change after the seed-903 calibration reached
+its 40-epoch limit while still materially improving; all data, architecture, loss, optimizer, and
+gate thresholds remain fixed. The calibration loader instantiates only the official MNIST training
+partition and makes the same deterministic 50,000/10,000 train/validation split used for model
+selection; it neither instantiates nor reads the official test partition. Diagnostics use 2,048
+newly sampled validation pairs for each primitive, with the frozen 4--12 degree, 0.03--0.08
+translation, and `[-0.45, 0.45]^2` starting-position ranges. This calibration is a go/no-go
+development check, not test evidence; neither its loss nor its gates select an endpoint result.
 
 Proceed without changing the protocol only if every check passes: (1) the identity predictor's
 mean normalized rotation/translation loss ratio is in `[0.80, 1.25]`; (2) learned main normalized
@@ -247,10 +249,11 @@ examples (initial radius at most 0.20) and 200 edge examples (radius at least 0.
 at most twice central main MSE, and edge performance beats the edge identity baseline; and (8) all
 history and diagnostic values are finite, the reported checkpoint equals the history minimum, the
 best-epoch validation/train loss ratio is at most 2, and training is not still materially improving
-at the epoch limit. The last condition fails only when epoch 40 is reached, the best epoch is among
-38--40, and the least-squares slope over the last five validation losses is more negative than
-0.5% of the best validation loss per epoch. A no-go requires a written amendment and a new
-non-final calibration; it cannot be repaired by inspecting official-test results.
+at the epoch limit. The last condition fails only when epoch 80 is reached, the best epoch is among
+78--80, and the least-squares slope over the last five validation losses is more negative than
+0.5% of the best validation loss per epoch. Seed 904 is the single final calibration: if it returns
+`no_go`, the visual study stops or is reframed without another seed or threshold change. A failed
+gate cannot be repaired by inspecting official-test results.
 
 Every non-smoke MNIST run must receive the completed calibration artifact explicitly before the
 dataset loader is called. The runner verifies its complete file inventory, all-gates `go` decision,
@@ -289,3 +292,4 @@ the exact binding. Smoke runs may bypass the gate only by recording that bypass 
 | 2026-08-11 | Renamed only the visual evaluation labels to describe odd paths, interior in-range magnitudes, and magnitude extrapolation; the primary and covariance condition is `odd_magnitude_extrapolation`. Synthetic order-OOD terminology is unchanged. | The prior OOD/interpolation wording could incorrectly imply a sequence-training distribution for visual aggregators that never receive sequence training. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Added a validation-selected visual learned-aggregator phase after each frozen pair encoder: 20,000/3,000 even-path train/validation sequences at lengths 6 and 12, the full six-candidate grid for GRU, independent-flow GRU, and learned pose composer, learned-link-only evaluation including adjacent swaps, and an all-seed decision rule against independent-flow GRU. Bound every non-smoke run to the hashed, all-gates-`go` seed-903 calibration and byte-compatible pair-training code. Also clarified that the task is oracle-initialized planar image-pose tracking with active links that left-multiply canvas/world poses and rotations about the canvas origin. | An adversarial pre-run baseline audit found that analytic-only visual comparisons could not test the stated hypothesis against independently learned flow channels, that the calibration gate was not enforced by the final runner, and that “visual odometry” overstated the rendered-object task. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Corrected two learned-baseline descriptions: the independent-flow model has disjoint recurrent states for rotation and 2-D log-translation, while the pose composer is a sequential multilayer perceptron that directly predicts the next pose rather than a residual around exact `SE(2)` composition. | An independent pre-run audit found that the previous protocol wording misstated the unchanged implementations; the manuscript and code already described both architectures correctly. | No calibration or final-seed MNIST run had started, and no result was changed or inspected. |
+| 2026-08-11 | After the seed-903 calibration returned `no_go`, increased only pair-encoder `max_epochs` from 40 to 80 and reserved fresh seed 904 for one final calibration. The identical MNIST train/validation split is reused, so seed 904 is a disjoint model, pair-sampling, and diagnostic RNG draw—not an independent dataset. All data, architecture, optimizer, learning rate, patience, loss, diagnostic sample sizes, and numerical gate thresholds remain unchanged; final-seed training will use the same longer horizon only if seed 904 passes every gate. If it fails, no further calibration seed or threshold will be tried. | Seed 903 passed 20 of 22 gates but selected epoch 40 while the last-five validation slope was still materially negative. Translation edge MSE was 0.01294 versus 0.00479 centrally (ratio 2.70, above the frozen 2.0 limit) while still beating the edge identity MSE 0.49027. The longer horizon tests the under-convergence explanation without relaxing or claiming to fix the failed position gate. Patience remains 6 because the largest seed-903 non-improvement streak was only two epochs and therefore did not bind. | The validation-derived seed-903 gate report, history, aggregate metrics, and raw primitive diagnostics were inspected, including a post-hoc bootstrap and direction-quadrant check of the edge ratio. The calibration loader recorded that it instantiated the official training partition only; no official-test image or final-seed model had been loaded. |

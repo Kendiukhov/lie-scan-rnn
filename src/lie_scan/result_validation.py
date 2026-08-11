@@ -22,6 +22,7 @@ import pandas as pd
 import torch
 import yaml
 
+from lie_scan.calibration import GATE_SPECIFICATION, recompute_calibration
 from lie_scan.models import GRUPoseIntegrator, IndependentFlowGRU, LearnedPoseComposer
 from lie_scan.provenance import sha256_file, validate_complete_artifact, validate_result_table
 from lie_scan.synthetic_experiment import ANALYTIC_METHODS, LEARNED_METHODS
@@ -64,6 +65,25 @@ VISION_CONTROL_CONDITIONS = {
     "translation_control": ("translation", "mnist_train"),
 }
 VISION_LINK_TIERS = ("oracle_link", "learned_link")
+
+
+def _device_matches_runtime(observed: object, expected: object) -> bool:
+    """Compare device records while treating an omitted accelerator index as device zero.
+
+    PyTorch may stringify a requested ``mps`` or ``cuda`` device as ``mps:0`` or ``cuda:0`` once
+    tensors are materialized.  An explicit nonzero runtime index remains strict.
+    """
+
+    try:
+        observed_device = torch.device(str(observed))
+        expected_device = torch.device(str(expected))
+    except (RuntimeError, ValueError):
+        return False
+    if observed_device.type != expected_device.type:
+        return False
+    if expected_device.index is None:
+        return observed_device.index in (None, 0)
+    return observed_device.index == expected_device.index
 
 
 def _vision_methods_for_tier(link_tier: str) -> tuple[str, ...]:
@@ -132,13 +152,28 @@ CALIBRATION_REQUIRED_FILES = (
     "resolved_config.json",
     "environment.json",
     "dataset_manifest.json",
+    "mnist_split_indices.csv.gz",
     "encoder_history.csv",
     "primitive_diagnostics.csv.gz",
     "calibration_metrics.json",
     "gate_report.json",
-    "checkpoints/seed-903_encoder.pt",
+    "checkpoints/seed-904_encoder.pt",
 )
-CALIBRATION_SEED = 903
+CALIBRATION_SEED = 904
+CALIBRATION_FOLLOW_UP_AMENDMENT = {
+    "status": "prespecified_single_final_follow_up_after_no_go",
+    "predecessor_seed": 903,
+    "follow_up_seed": CALIBRATION_SEED,
+    "follow_up_design": "fresh_disjoint_one_shot_seed",
+    "is_single_final_calibration": True,
+    "failure_policy": "stop_without_further_seed_or_threshold_changes",
+    "predecessor_decision": "no_go",
+    "predecessor_failed_gates": [
+        "training_not_still_improving_at_limit",
+        "translation_edge_position_degradation",
+    ],
+    "changed_fields": {"max_epochs": {"before": 40, "after": 80}},
+}
 CALIBRATION_PAIR_CONFIG_FIELDS = (
     "canvas_size",
     "train_pairs_per_epoch",
@@ -155,6 +190,7 @@ CALIBRATION_PAIR_CONFIG_FIELDS = (
 )
 CALIBRATION_CODE_PATHS = (
     "scripts/calibrate_vision_encoder.py",
+    "src/lie_scan/calibration.py",
     "src/lie_scan/groups.py",
     "src/lie_scan/metrics.py",
     "src/lie_scan/vision.py",
@@ -451,7 +487,7 @@ def validate_calibration_artifact(
     expected_complete_sha256: str | None = None,
     require_clean_worktree: bool = False,
 ) -> dict[str, Any]:
-    """Validate and bind the prespecified seed-903 encoder calibration before use."""
+    """Recompute and bind the prespecified seed-904 encoder calibration before use."""
 
     calibration_root = Path(root).resolve()
     complete = validate_complete_artifact(
@@ -461,32 +497,24 @@ def validate_calibration_artifact(
     complete_sha256 = sha256_file(calibration_root / "COMPLETE.json")
     if expected_complete_sha256 is not None and complete_sha256 != expected_complete_sha256:
         raise ValueError("calibration COMPLETE SHA-256 differs from the recorded vision binding")
-    gate_report = _read_json_mapping(calibration_root / "gate_report.json")
-    gates = gate_report.get("gates")
-    if (
-        complete.get("gate_decision") != "go"
-        or gate_report.get("decision") != "go"
-        or gate_report.get("passed") is not True
-        or not isinstance(gates, dict)
-        or not gates
-        or any(
-            not isinstance(gate, dict) or gate.get("passed") is not True for gate in gates.values()
-        )
-    ):
-        raise ValueError("calibration artifact does not contain a complete all-gates go decision")
+    if complete.get("gate_decision") != "go":
+        raise ValueError("calibration artifact does not contain an all-gates go decision")
+    stored_metrics = _read_json_mapping(calibration_root / "calibration_metrics.json")
+    stored_gate_report = _read_json_mapping(calibration_root / "gate_report.json")
 
     resolved = _read_json_mapping(calibration_root / "resolved_config.json")
     environment = _read_json_mapping(calibration_root / "environment.json")
     source_config = resolved.get("source_config")
     runtime = resolved.get("runtime")
     gate_specification = resolved.get("gate_specification")
+    follow_up_amendment = resolved.get("follow_up_amendment")
     if (
         not isinstance(source_config, dict)
         or not isinstance(runtime, dict)
-        or not isinstance(gate_specification, dict)
-        or not gate_specification
+        or gate_specification != GATE_SPECIFICATION
+        or follow_up_amendment != CALIBRATION_FOLLOW_UP_AMENDMENT
     ):
-        raise ValueError("calibration resolved config is incomplete")
+        raise ValueError("calibration resolved config omits the exact frozen gates or amendment")
     expected_runtime = {
         "seed": CALIBRATION_SEED,
         "dtype": "float32",
@@ -494,6 +522,8 @@ def validate_calibration_artifact(
         "train_size": 50_000,
         "validation_size": 10_000,
         "diagnostic_pairs_per_primitive": 2_048,
+        "max_epochs": 80,
+        "patience": 6,
         "weight_decay": 0.0,
         "min_delta": 0.0,
     }
@@ -578,25 +608,81 @@ def validate_calibration_artifact(
         "official_partitions_instantiated"
     ) != ["train"]:
         raise ValueError("calibration did not isolate the official MNIST test partition")
-    checkpoint = torch.load(
-        calibration_root / "checkpoints" / "seed-903_encoder.pt",
-        map_location="cpu",
-        weights_only=True,
+    _validate_calibration_dataset_records(calibration_root, dataset_manifest)
+    checkpoint_path = calibration_root / "checkpoints" / f"seed-{CALIBRATION_SEED}_encoder.pt"
+    checkpoint = _load_checkpoint_envelope(
+        checkpoint_path,
+        expected_keys={
+            "model_type",
+            "calibration_seed",
+            "training_horizon",
+            "architecture",
+            "state_dict",
+            "best_epoch",
+            "best_validation_loss",
+        },
     )
     expected_encoder_state = PairTransitionEncoder().state_dict()
+    expected_architecture = {
+        "in_channels": 1,
+        "max_angle": float(np.pi),
+        "max_translation": 0.25,
+    }
     if (
-        not isinstance(checkpoint, dict)
-        or checkpoint.get("model_type") != "PairTransitionEncoder"
-        or not isinstance(checkpoint.get("state_dict"), dict)
-        or set(checkpoint["state_dict"]) != set(expected_encoder_state)
+        checkpoint["model_type"] != "PairTransitionEncoder"
+        or checkpoint["calibration_seed"] != CALIBRATION_SEED
+        or checkpoint["training_horizon"] != {"max_epochs": 80, "patience": 6}
+        or checkpoint["architecture"] != expected_architecture
     ):
-        raise ValueError("calibration checkpoint does not contain the expected encoder state")
-    for name, expected in expected_encoder_state.items():
-        value = checkpoint["state_dict"][name]
-        if not isinstance(value, torch.Tensor) or value.shape != expected.shape:
-            raise ValueError(f"calibration checkpoint tensor {name!r} has the wrong shape")
-        if value.is_floating_point() and not torch.isfinite(value).all():
-            raise ValueError(f"calibration checkpoint tensor {name!r} is non-finite")
+        raise ValueError("calibration checkpoint identity or frozen architecture is wrong")
+    _validate_checkpoint_state_mapping(
+        checkpoint["state_dict"],
+        expected_state=expected_encoder_state,
+        path=checkpoint_path,
+    )
+
+    history = pd.read_csv(calibration_root / "encoder_history.csv")
+    diagnostics = pd.read_csv(calibration_root / "primitive_diagnostics.csv.gz")
+    expected_epochs = np.arange(1, int(runtime["max_epochs"]) + 1)
+    actual_epochs = history.get("epoch", pd.Series(dtype=np.int64)).to_numpy(dtype=np.int64)
+    primitive_counts = diagnostics.get("primitive", pd.Series(dtype=str)).value_counts().to_dict()
+    expected_primitive_counts = {
+        "rotation": int(runtime["diagnostic_pairs_per_primitive"]),
+        "translation": int(runtime["diagnostic_pairs_per_primitive"]),
+    }
+    if (
+        primitive_counts != expected_primitive_counts
+        or not np.array_equal(actual_epochs, expected_epochs[: len(actual_epochs)])
+        or len(actual_epochs) == 0
+    ):
+        raise ValueError("calibration row-level evidence has incomplete diagnostics or epochs")
+    recomputed = recompute_calibration(
+        history,
+        diagnostics,
+        reported_best_epoch=int(checkpoint["best_epoch"]),
+        reported_best_validation_loss=float(checkpoint["best_validation_loss"]),
+        max_epochs=int(runtime["max_epochs"]),
+    )
+    _require_nested_close(stored_metrics, recomputed["metrics"], "calibration metrics")
+    _require_nested_close(
+        stored_gate_report,
+        recomputed["gate_report"],
+        "calibration gate report",
+    )
+    recomputed_gates = recomputed["gate_report"].get("gates")
+    if (
+        complete.get("status") != "complete"
+        or complete.get("gate_decision") != "go"
+        or complete.get("calibration_seed") != CALIBRATION_SEED
+        or complete.get("follow_up_amendment") != CALIBRATION_FOLLOW_UP_AMENDMENT
+        or complete.get("checkpoint") != {"path": f"checkpoints/seed-{CALIBRATION_SEED}_encoder.pt"}
+        or recomputed["gate_report"].get("decision") != "go"
+        or recomputed["gate_report"].get("passed") is not True
+        or not isinstance(recomputed_gates, dict)
+        or not recomputed_gates
+        or any(gate.get("passed") is not True for gate in recomputed_gates.values())
+    ):
+        raise ValueError("calibration artifact does not recompute to the frozen all-gates go state")
     return {
         "root": str(calibration_root),
         "complete_sha256": complete_sha256,
@@ -1728,7 +1814,9 @@ def _validate_vision_semantics(
     learned = records.loc[records["link_tier"] == "learned_link"]
     if set(oracle["device"]) != {"cpu"} or set(oracle["pose_dtype"]) != {"float64"}:
         raise ValueError("vision oracle links must retain CPU float64 precision")
-    if set(learned["device"]) != {runtime["device"]} or set(learned["pose_dtype"]) != {"float32"}:
+    if not all(
+        _device_matches_runtime(device, runtime["device"]) for device in set(learned["device"])
+    ) or set(learned["pose_dtype"]) != {"float32"}:
         raise ValueError("vision learned links do not match the resolved encoder runtime")
 
 
@@ -1872,7 +1960,9 @@ def _validate_encoder_covariance(
     learned = covariance.loc[covariance["link_tier"] == "learned_link"]
     if set(oracle["device"]) != {"cpu"} or set(oracle["pose_dtype"]) != {"float64"}:
         raise ValueError("encoder covariance oracle tier must retain CPU float64 precision")
-    if set(learned["device"]) != {runtime["device"]} or set(learned["pose_dtype"]) != {"float32"}:
+    if not all(
+        _device_matches_runtime(device, runtime["device"]) for device in set(learned["device"])
+    ) or set(learned["pose_dtype"]) != {"float32"}:
         raise ValueError("encoder covariance learned tier differs from the encoder runtime")
     oracle_max = float(oracle[list(COVARIANCE_POSE_METRIC_COLUMNS)].to_numpy().max())
     if oracle_max > 1e-10:
@@ -1937,6 +2027,8 @@ def _validate_link_diagnostics(
 
 def _validate_vision_checkpoints(root: Path, *, seeds: tuple[int, ...]) -> dict[str, int]:
     checkpoint_root = root / "checkpoints"
+    metadata = pd.read_csv(root / "aggregator_training_metadata.csv")
+    encoder_history = pd.read_csv(root / "encoder_history.csv")
     selected = json.loads((root / "aggregator_selected_configs.json").read_text(encoding="utf-8"))
     if not isinstance(selected, list) or not all(isinstance(row, dict) for row in selected):
         raise ValueError("aggregator selected configs must be a list of objects")
@@ -1967,23 +2059,141 @@ def _validate_vision_checkpoints(root: Path, *, seeds: tuple[int, ...]) -> dict[
             f"missing={sorted(expected_files - actual_files)}, "
             f"extra={sorted(actual_files - expected_files)}"
         )
+    state_fingerprints: dict[str, list[str]] = {
+        "encoder": [],
+        **{model_name: [] for model_name in LEARNED_METHODS},
+    }
     expected_encoder_state = PairTransitionEncoder().state_dict()
     for seed in seeds:
-        _validate_checkpoint_state(
-            checkpoint_root / f"seed-{seed}_encoder.pt",
-            expected_state=expected_encoder_state,
+        path = checkpoint_root / f"seed-{seed}_encoder.pt"
+        checkpoint = _load_checkpoint_envelope(
+            path,
+            expected_keys={
+                "schema_version",
+                "model_type",
+                "seed",
+                "best_epoch",
+                "best_validation_loss",
+                "history_minimum",
+                "epochs_trained",
+                "state_dict",
+            },
         )
+        if (
+            checkpoint["schema_version"] != 1
+            or checkpoint["model_type"] != "PairTransitionEncoder"
+            or checkpoint["seed"] != seed
+        ):
+            raise ValueError(f"encoder checkpoint identity is wrong: {path}")
+        seed_history = encoder_history.loc[encoder_history["seed"] == seed]
+        if seed_history.empty or seed_history["epoch"].duplicated().any():
+            raise ValueError(f"encoder checkpoint has no unique history for seed {seed}")
+        best_position = int(seed_history["validation_loss"].to_numpy(dtype=float).argmin())
+        best_row = seed_history.iloc[best_position]
+        best_epoch = int(best_row["epoch"])
+        best_loss = float(best_row["validation_loss"])
+        history_minimum = checkpoint["history_minimum"]
+        if not isinstance(history_minimum, dict) or set(history_minimum) != {
+            "epoch",
+            "validation_loss",
+        }:
+            raise ValueError(f"encoder checkpoint history minimum is malformed: {path}")
+        if (
+            int(checkpoint["best_epoch"]) != best_epoch
+            or int(history_minimum["epoch"]) != best_epoch
+            or int(checkpoint["epochs_trained"]) != len(seed_history)
+            or not np.isclose(
+                float(checkpoint["best_validation_loss"]), best_loss, rtol=1e-9, atol=1e-12
+            )
+            or not np.isclose(
+                float(history_minimum["validation_loss"]), best_loss, rtol=1e-9, atol=1e-12
+            )
+        ):
+            raise ValueError(f"encoder checkpoint disagrees with its history minimum: {path}")
+        state = _validate_checkpoint_state_mapping(
+            checkpoint["state_dict"],
+            expected_state=expected_encoder_state,
+            path=path,
+        )
+        state_fingerprints["encoder"].append(_state_dict_fingerprint(state))
+
+    selected_metadata = metadata.loc[metadata["selected"].astype(bool)]
     for (seed, model_name), selected_config in selected_by_key.items():
         model = _visual_aggregator_architecture(
             model_name,
             hidden_size=int(selected_config["hidden_size"]),
             num_layers=int(selected_config["num_layers"]),
         )
-        _validate_checkpoint_state(
-            checkpoint_root / f"seed-{seed}_{model_name}.pt",
-            expected_state=model.state_dict(),
+        path = checkpoint_root / f"seed-{seed}_{model_name}.pt"
+        checkpoint = _load_checkpoint_envelope(
+            path,
+            expected_keys={
+                "schema_version",
+                "model_type",
+                "model",
+                "seed",
+                "candidate_index",
+                "selected_config",
+                "best_epoch",
+                "best_validation_loss",
+                "state_dict",
+            },
         )
+        model_rows = selected_metadata.loc[
+            (selected_metadata["seed"] == seed) & (selected_metadata["model"] == model_name)
+        ]
+        if len(model_rows) != 1:
+            raise ValueError(f"checkpoint has no unique selected metadata row: {path}")
+        metadata_row = model_rows.iloc[0]
+        checkpoint_config = checkpoint["selected_config"]
+        expected_config = {
+            key: value for key, value in selected_config.items() if key not in {"seed", "model"}
+        }
+        if not isinstance(checkpoint_config, dict) or checkpoint_config != expected_config:
+            raise ValueError(f"aggregator checkpoint selected config is wrong: {path}")
+        for field, expected in expected_config.items():
+            actual = metadata_row[field]
+            matches = pd.isna(actual) if expected is None else actual == expected
+            if not bool(matches):
+                raise ValueError(f"aggregator checkpoint config differs from metadata: {path}")
+        if (
+            checkpoint["schema_version"] != 1
+            or checkpoint["model_type"] != type(model).__name__
+            or checkpoint["model"] != model_name
+            or checkpoint["seed"] != seed
+            or int(checkpoint["candidate_index"]) != int(metadata_row["candidate_index"])
+            or int(checkpoint["best_epoch"]) != int(metadata_row["best_epoch"])
+            or not np.isclose(
+                float(checkpoint["best_validation_loss"]),
+                float(metadata_row["best_validation_loss"]),
+                rtol=1e-9,
+                atol=1e-12,
+            )
+        ):
+            raise ValueError(f"aggregator checkpoint disagrees with selected metadata: {path}")
+        state = _validate_checkpoint_state_mapping(
+            checkpoint["state_dict"],
+            expected_state=model.state_dict(),
+            path=path,
+        )
+        state_fingerprints[model_name].append(_state_dict_fingerprint(state))
+
+    for role, fingerprints in state_fingerprints.items():
+        if len(fingerprints) != len(seeds) or len(set(fingerprints)) != len(fingerprints):
+            raise ValueError(f"vision {role} checkpoints duplicate weights across final seeds")
     return {"checkpoint_files": len(expected_files)}
+
+
+def _load_checkpoint_envelope(path: Path, *, expected_keys: set[str]) -> dict[str, Any]:
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"checkpoint is missing or empty: {path}")
+    try:
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception as error:
+        raise ValueError(f"checkpoint is not a loadable weights-only envelope: {path}") from error
+    if not isinstance(checkpoint, dict) or set(checkpoint) != expected_keys:
+        raise ValueError(f"checkpoint envelope fields differ from schema: {path}")
+    return checkpoint
 
 
 def _visual_aggregator_architecture(
@@ -2014,6 +2224,15 @@ def _validate_checkpoint_state(
         state = torch.load(path, map_location="cpu", weights_only=True)
     except Exception as error:
         raise ValueError(f"checkpoint is not a loadable weights-only state dict: {path}") from error
+    _validate_checkpoint_state_mapping(state, expected_state=expected_state, path=path)
+
+
+def _validate_checkpoint_state_mapping(
+    state: object,
+    *,
+    expected_state: dict[str, torch.Tensor],
+    path: Path,
+) -> dict[str, torch.Tensor]:
     if not isinstance(state, dict) or set(state) != set(expected_state):
         raise ValueError(f"checkpoint state keys differ from the expected architecture: {path}")
     for name, expected in expected_state.items():
@@ -2022,6 +2241,65 @@ def _validate_checkpoint_state(
             raise ValueError(f"checkpoint tensor {name!r} has the wrong shape: {path}")
         if value.is_floating_point() and not torch.isfinite(value).all():
             raise ValueError(f"checkpoint tensor {name!r} contains non-finite values: {path}")
+    return state
+
+
+def _state_dict_fingerprint(state: dict[str, torch.Tensor]) -> str:
+    digest = hashlib.sha256()
+    for name in sorted(state):
+        value = state[name].detach().cpu().contiguous()
+        digest.update(name.encode("utf-8"))
+        digest.update(str(value.dtype).encode("ascii"))
+        digest.update(np.asarray(value.shape, dtype=np.int64).tobytes())
+        digest.update(value.view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
+def _validate_calibration_dataset_records(root: Path, manifest: dict[str, Any]) -> None:
+    splits = pd.read_csv(root / "mnist_split_indices.csv.gz")
+    required = {
+        "subset",
+        "subset_index",
+        "official_partition",
+        "official_index",
+        "digit_label",
+    }
+    if missing := required - set(splits):
+        raise ValueError(f"calibration split table is missing columns: {sorted(missing)}")
+    expected_counts = {"train": 50_000, "validation": 10_000}
+    if manifest.get("split_seed") != 0 or any(
+        manifest.get(f"{subset}_examples") != count for subset, count in expected_counts.items()
+    ):
+        raise ValueError("calibration manifest has the wrong split seed or counts")
+    if splits.groupby("subset", observed=True).size().to_dict() != expected_counts:
+        raise ValueError("calibration split table has the wrong train/validation counts")
+    if (
+        set(splits["official_partition"]) != {"train"}
+        or splits.duplicated(["official_index"]).any()
+    ):
+        raise ValueError("calibration split table does not isolate unique official-train images")
+    if set(splits["official_index"]) != set(range(60_000)):
+        raise ValueError("calibration split table does not partition all official training images")
+    if not splits["digit_label"].between(0, 9).all():
+        raise ValueError("calibration split labels must lie in [0, 9]")
+    for subset, count in expected_counts.items():
+        rows = splits.loc[splits["subset"] == subset]
+        if not np.array_equal(rows["subset_index"].to_numpy(dtype=np.int64), np.arange(count)):
+            raise ValueError(f"calibration {subset} subset indices are not contiguous")
+        for column, suffix in (
+            ("official_index", "base_indices_sha256"),
+            ("digit_label", "labels_sha256"),
+        ):
+            values = rows[column].to_numpy(dtype=np.int64)
+            if manifest.get(f"{subset}_{suffix}") != hashlib.sha256(values.tobytes()).hexdigest():
+                raise ValueError(f"calibration manifest has the wrong {subset} {column} hash")
+        if manifest.get(f"{subset}_images_dtype") != "torch.float32" or manifest.get(
+            f"{subset}_images_shape"
+        ) != [count, 1, 28, 28]:
+            raise ValueError(f"calibration manifest has the wrong {subset} image tensor schema")
+        image_digest = manifest.get(f"{subset}_images_sha256")
+        if not isinstance(image_digest, str) or len(image_digest) != 64:
+            raise ValueError(f"calibration manifest has no valid {subset} image hash")
 
 
 def _validate_mnist_dataset_records(root: Path) -> dict[str, int]:
@@ -2203,6 +2481,42 @@ def _read_yaml_mapping(path: Path) -> dict[str, Any]:
 def _require_equal(actual: Any, expected: Any, label: str) -> None:
     if actual != expected:
         raise ValueError(f"{label} differs from the frozen protocol: {actual!r} != {expected!r}")
+
+
+def _require_nested_close(actual: Any, expected: Any, label: str) -> None:
+    """Compare recomputed JSON-like evidence, allowing only serialization-scale float error."""
+
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict) or set(actual) != set(expected):
+            raise ValueError(f"{label} has different object fields")
+        for key in expected:
+            _require_nested_close(actual[key], expected[key], f"{label}.{key}")
+        return
+    if isinstance(expected, list):
+        if not isinstance(actual, list) or len(actual) != len(expected):
+            raise ValueError(f"{label} has a different list shape")
+        for index, (actual_item, expected_item) in enumerate(zip(actual, expected, strict=True)):
+            _require_nested_close(actual_item, expected_item, f"{label}[{index}]")
+        return
+    if isinstance(expected, bool) or expected is None or isinstance(expected, str):
+        if actual != expected or type(actual) is not type(expected):
+            raise ValueError(f"{label} differs from recomputed evidence")
+        return
+    if isinstance(expected, (int, float)):
+        if (
+            isinstance(actual, bool)
+            or not isinstance(actual, (int, float))
+            or not np.isclose(
+                float(actual),
+                float(expected),
+                rtol=1e-9,
+                atol=1e-12,
+            )
+        ):
+            raise ValueError(f"{label} differs from recomputed evidence")
+        return
+    if actual != expected:
+        raise ValueError(f"{label} differs from recomputed evidence")
 
 
 def _top_level_differences(left: dict[str, Any], right: dict[str, Any]) -> list[str]:

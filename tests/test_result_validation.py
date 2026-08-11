@@ -2,20 +2,25 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 import yaml
 
+from lie_scan.calibration import GATE_SPECIFICATION, recompute_calibration
 from lie_scan.models import GRUPoseIntegrator, IndependentFlowGRU, LearnedPoseComposer
 from lie_scan.provenance import integrity_inventory, write_dataframe, write_json
 from lie_scan.result_validation import (
     ANALYSIS_REQUIRED_FILES,
+    CALIBRATION_FOLLOW_UP_AMENDMENT,
     COVARIANCE_METRICS,
     SYNTHETIC_REQUIRED_FILES,
     VISION_REQUIRED_FILES,
+    _device_matches_runtime,
     _validate_encoder_covariance,
     _validate_exact_sequence_ids,
     _validate_recorded_git_status,
@@ -27,8 +32,18 @@ from lie_scan.result_validation import (
     validate_analysis_inputs,
     validate_calibration_artifact,
 )
-from lie_scan.synthetic_experiment import LEARNED_METHODS
+from lie_scan.synthetic_experiment import LEARNED_METHODS, TrainingConfig
 from lie_scan.vision import PairTransitionEncoder
+
+
+def test_device_matching_accepts_implicit_accelerator_zero_only() -> None:
+    assert _device_matches_runtime("mps:0", "mps")
+    assert _device_matches_runtime("cuda:0", "cuda")
+    assert _device_matches_runtime("cuda:1", "cuda:1")
+    assert _device_matches_runtime("cpu", "cpu")
+    assert not _device_matches_runtime("cuda:1", "cuda")
+    assert not _device_matches_runtime("cpu", "mps")
+    assert not _device_matches_runtime("not-a-device", "mps")
 
 
 def test_encoder_covariance_validation_is_paired_and_oracle_exact() -> None:
@@ -247,30 +262,80 @@ def test_synthetic_training_validation_checks_selection_and_complete_history(
 def test_vision_checkpoints_require_exact_loadable_encoder_states(tmp_path: Path) -> None:
     checkpoint_root = tmp_path / "checkpoints"
     checkpoint_root.mkdir()
-    state = PairTransitionEncoder().state_dict()
+    config = TrainingConfig(hidden_size=8)
     selected = []
+    metadata_rows = []
+    encoder_history_rows = []
     for seed in (11, 23):
-        torch.save(state, checkpoint_root / f"seed-{seed}_encoder.pt")
+        torch.manual_seed(seed)
+        encoder = PairTransitionEncoder()
+        torch.save(
+            {
+                "schema_version": 1,
+                "model_type": "PairTransitionEncoder",
+                "seed": seed,
+                "best_epoch": 2,
+                "best_validation_loss": 0.25,
+                "history_minimum": {"epoch": 2, "validation_loss": 0.25},
+                "epochs_trained": 2,
+                "state_dict": encoder.state_dict(),
+            },
+            checkpoint_root / f"seed-{seed}_encoder.pt",
+        )
+        encoder_history_rows.extend(
+            (
+                {"seed": seed, "epoch": 1, "validation_loss": 0.5},
+                {"seed": seed, "epoch": 2, "validation_loss": 0.25},
+            )
+        )
         models = {
             "gru": GRUPoseIntegrator(8),
             "independent_flow_gru": IndependentFlowGRU(8),
             "learned_pose_composer": LearnedPoseComposer(8),
         }
-        for model_name, model in models.items():
-            torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
+        for candidate_index, (model_name, model) in enumerate(models.items()):
+            torch.save(
+                {
+                    "schema_version": 1,
+                    "model_type": type(model).__name__,
+                    "model": model_name,
+                    "seed": seed,
+                    "candidate_index": candidate_index,
+                    "selected_config": asdict(config),
+                    "best_epoch": 1,
+                    "best_validation_loss": 0.125,
+                    "state_dict": model.state_dict(),
+                },
+                checkpoint_root / f"seed-{seed}_{model_name}.pt",
+            )
             selected.append(
                 {
                     "seed": seed,
                     "model": model_name,
-                    "hidden_size": 8,
-                    "num_layers": 1,
+                    **asdict(config),
+                }
+            )
+            metadata_rows.append(
+                {
+                    "seed": seed,
+                    "model": model_name,
+                    "candidate_index": candidate_index,
+                    "selected": True,
+                    "best_epoch": 1,
+                    "best_validation_loss": 0.125,
+                    **asdict(config),
                 }
             )
     write_json(tmp_path / "aggregator_selected_configs.json", selected)
+    write_dataframe(tmp_path / "aggregator_training_metadata.csv", pd.DataFrame(metadata_rows))
+    write_dataframe(tmp_path / "encoder_history.csv", pd.DataFrame(encoder_history_rows))
     assert _validate_vision_checkpoints(tmp_path, seeds=(11, 23)) == {"checkpoint_files": 8}
 
-    torch.save({"wrong.weight": torch.ones(1)}, checkpoint_root / "seed-23_encoder.pt")
-    with pytest.raises(ValueError, match="state keys"):
+    checkpoint_path = checkpoint_root / "seed-23_encoder.pt"
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    checkpoint["best_epoch"] = 1
+    torch.save(checkpoint, checkpoint_path)
+    with pytest.raises(ValueError, match="history minimum"):
         _validate_vision_checkpoints(tmp_path, seeds=(11, 23))
 
 
@@ -310,7 +375,8 @@ def test_calibration_binding_rejects_a_hashed_no_go_artifact(tmp_path: Path) -> 
         write_json(calibration / filename, contents)
     (calibration / "encoder_history.csv").write_text("epoch,train_loss\n", encoding="utf-8")
     (calibration / "primitive_diagnostics.csv.gz").write_bytes(b"fixture")
-    (calibration / "checkpoints" / "seed-903_encoder.pt").write_bytes(b"fixture")
+    (calibration / "mnist_split_indices.csv.gz").write_bytes(b"fixture")
+    (calibration / "checkpoints" / "seed-904_encoder.pt").write_bytes(b"fixture")
     write_json(
         calibration / "COMPLETE.json",
         {
@@ -342,7 +408,7 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
         "rotation_loss_scale_degrees": 12.0,
         "translation_loss_scale": 0.08,
         "batch_size": 128,
-        "max_epochs": 40,
+        "max_epochs": 80,
         "patience": 6,
         "learning_rate": 0.001,
     }
@@ -352,6 +418,7 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
     config_path.write_bytes(config_bytes)
     code_paths = (
         "scripts/calibrate_vision_encoder.py",
+        "src/lie_scan/calibration.py",
         "src/lie_scan/groups.py",
         "src/lie_scan/metrics.py",
         "src/lie_scan/vision.py",
@@ -387,7 +454,7 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
     calibration = repository / "artifacts" / "calibration"
     (calibration / "checkpoints").mkdir(parents=True)
     runtime = {
-        "seed": 903,
+        "seed": 904,
         "device": "cpu",
         "dtype": "float32",
         "split_seed": 0,
@@ -403,7 +470,8 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
         {
             "source_config": source_config,
             "runtime": runtime,
-            "gate_specification": {"primitive_learning": {"maximum": 0.75}},
+            "gate_specification": GATE_SPECIFICATION,
+            "follow_up_amendment": CALIBRATION_FOLLOW_UP_AMENDMENT,
         },
     )
     write_json(
@@ -416,40 +484,112 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
             "git_status_porcelain": "",
         },
     )
+    official_indices = np.arange(60_000, dtype=np.int64)
+    labels = official_indices % 10
+    split_indices = pd.DataFrame(
+        {
+            "subset": ["train"] * 50_000 + ["validation"] * 10_000,
+            "subset_index": [*range(50_000), *range(10_000)],
+            "official_partition": "train",
+            "official_index": official_indices,
+            "digit_label": labels,
+        }
+    )
+    write_dataframe(calibration / "mnist_split_indices.csv.gz", split_indices)
     write_json(
         calibration / "dataset_manifest.json",
         {
             "dataset": "torchvision.datasets.MNIST",
             "official_partitions_instantiated": ["train"],
+            "split_seed": 0,
+            "train_examples": 50_000,
+            "validation_examples": 10_000,
+            "train_base_indices_sha256": hashlib.sha256(
+                official_indices[:50_000].tobytes()
+            ).hexdigest(),
+            "validation_base_indices_sha256": hashlib.sha256(
+                official_indices[50_000:].tobytes()
+            ).hexdigest(),
+            "train_labels_sha256": hashlib.sha256(labels[:50_000].tobytes()).hexdigest(),
+            "validation_labels_sha256": hashlib.sha256(labels[50_000:].tobytes()).hexdigest(),
+            "train_images_sha256": "1" * 64,
+            "validation_images_sha256": "2" * 64,
+            "train_images_dtype": "torch.float32",
+            "validation_images_dtype": "torch.float32",
+            "train_images_shape": [50_000, 1, 28, 28],
+            "validation_images_shape": [10_000, 1, 28, 28],
         },
     )
-    write_json(calibration / "calibration_metrics.json", {"finite": True})
-    write_json(
-        calibration / "gate_report.json",
+    history = pd.DataFrame(
         {
-            "decision": "go",
-            "passed": True,
-            "gates": {"primitive_learning": {"passed": True}},
-        },
+            "epoch": [1, 2, 3, 4, 5],
+            "train_loss": [0.5, 0.4, 0.3, 0.2, 0.1],
+            "validation_loss": [0.5, 0.4, 0.3, 0.2, 0.1],
+        }
     )
-    (calibration / "encoder_history.csv").write_text("epoch,train_loss\n", encoding="utf-8")
-    (calibration / "primitive_diagnostics.csv.gz").write_bytes(b"fixture")
+    radii = np.concatenate((np.full(300, 0.1), np.full(500, 0.5), np.full(1_248, 0.3)))
+    diagnostic_rows = []
+    for primitive in ("rotation", "translation"):
+        diagnostic_rows.append(
+            pd.DataFrame(
+                {
+                    "primitive": primitive,
+                    "initial_radius": radii,
+                    "main_normalized_squared_error": 0.01,
+                    "cross_talk_normalized_squared_error": 0.01,
+                    "identity_main_normalized_squared_error": 0.5,
+                    "direction_score": 1.0,
+                    "minimum_retained_mass": 1.0,
+                    "saturated": False,
+                }
+            )
+        )
+    diagnostics = pd.concat(diagnostic_rows, ignore_index=True)
+    recomputed = recompute_calibration(
+        history,
+        diagnostics,
+        reported_best_epoch=5,
+        reported_best_validation_loss=0.1,
+        max_epochs=80,
+    )
+    write_dataframe(calibration / "encoder_history.csv", history)
+    write_dataframe(calibration / "primitive_diagnostics.csv.gz", diagnostics)
+    write_json(calibration / "calibration_metrics.json", recomputed["metrics"])
+    write_json(calibration / "gate_report.json", recomputed["gate_report"])
     torch.save(
         {
             "model_type": "PairTransitionEncoder",
+            "calibration_seed": 904,
+            "training_horizon": {"max_epochs": 80, "patience": 6},
+            "architecture": {
+                "in_channels": 1,
+                "max_angle": float(np.pi),
+                "max_translation": 0.25,
+            },
             "state_dict": PairTransitionEncoder().state_dict(),
+            "best_epoch": 5,
+            "best_validation_loss": 0.1,
         },
-        calibration / "checkpoints" / "seed-903_encoder.pt",
+        calibration / "checkpoints" / "seed-904_encoder.pt",
     )
-    write_json(
-        calibration / "COMPLETE.json",
-        {
-            "status": "complete",
-            "gate_decision": "go",
-            "files": integrity_inventory([calibration], relative_to=calibration),
-        },
-    )
-    complete_sha256 = _sha256(calibration / "COMPLETE.json")
+    complete_path = calibration / "COMPLETE.json"
+
+    def write_calibration_complete() -> None:
+        complete_path.unlink(missing_ok=True)
+        write_json(
+            complete_path,
+            {
+                "status": "complete",
+                "gate_decision": "go",
+                "calibration_seed": 904,
+                "follow_up_amendment": CALIBRATION_FOLLOW_UP_AMENDMENT,
+                "checkpoint": {"path": "checkpoints/seed-904_encoder.pt"},
+                "files": integrity_inventory([calibration], relative_to=calibration),
+            },
+        )
+
+    write_calibration_complete()
+    complete_sha256 = _sha256(complete_path)
 
     report = validate_calibration_artifact(
         calibration,
@@ -459,6 +599,19 @@ def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
     )
     assert report["gate_decision"] == "go"
     assert report["complete_sha256"] == complete_sha256
+
+    self_attested = dict(recomputed["gate_report"])
+    self_attested["gates"] = {"finite_values": {"passed": True}}
+    write_json(calibration / "gate_report.json", self_attested)
+    write_calibration_complete()
+    with pytest.raises(ValueError, match="calibration gate report"):
+        validate_calibration_artifact(
+            calibration,
+            config_path=config_path,
+            consumer_revision=calibration_revision,
+        )
+    write_json(calibration / "gate_report.json", recomputed["gate_report"])
+    write_calibration_complete()
 
     changed_code = repository / "src" / "lie_scan" / "vision.py"
     changed_code.write_text("# incompatible consumer\n", encoding="utf-8")
