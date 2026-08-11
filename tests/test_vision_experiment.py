@@ -507,6 +507,10 @@ def test_dynamic_frame_covariance_has_oracle_floor_and_direct_render_audit() -> 
     oracle = rows.query("link_tier == 'oracle_link'")
     learned = rows.query("link_tier == 'learned_link'")
     assert oracle[pose_columns].max().max() < 1e-12
+    assert (
+        oracle[[column for column in pose_columns if column.startswith("prefix_")]].max().max()
+        < 1e-12
+    )
     assert learned[pose_columns].max().max() < 2e-6
     assert (rows["raster_path_mse"] > 0).all()
     assert (rows["raster_path_relative_residual"] > 0).all()

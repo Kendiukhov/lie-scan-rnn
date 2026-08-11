@@ -46,7 +46,7 @@ mnist:
     frame_change_rotation_range_degrees: [-4.0, 4.0]
     frame_change_translation_range: [-0.02, 0.02]
     conditions:
-      - name: iid
+      - name: in_support
         program: even
         velocity_regime: mnist_train
         sequence_length: 12

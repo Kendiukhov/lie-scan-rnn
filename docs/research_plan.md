@@ -121,14 +121,16 @@ Secondary endpoints are path landmark RMSE, translation error, wrapped rotation 
 and foreground intersection-over-union. Oracle-link evaluations on the identical sequences isolate
 algebraic from perceptual and interpolation error.
 
-### Held-out encoder covariance diagnostic
+### Prespecified encoder covariance diagnostic
 
 Before the final MNIST run, we prespecified a direct test of the frozen pair encoder under the
-time-varying frame law rather than inferring encoder behavior from end-to-end tracking error. It
-uses official-test source digits in two conditions: in-support even-parity programs at length 12
-and joint order-plus-velocity OOD odd-parity programs at length 24, with 500 sequences per
-condition and encoder seed. These observations are diagnostic secondary endpoints and do not alter
-training, early stopping, or the primary endpoint.
+time-varying frame law rather than inferring encoder behavior from end-to-end tracking error.
+Earlier development runs had already used transformed official-test examples, so this is explicitly
+a development-set diagnostic rather than a held-out endpoint. It uses official-test source digits
+in two conditions: in-support even-parity programs at length 12 and joint order-plus-velocity OOD
+odd-parity programs at length 24, with 500 sequences per condition and encoder seed. These
+observations are descriptive secondary diagnostics and do not alter training, early stopping, or
+the primary endpoint.
 
 For every sequence and every absolute time index, including index zero, an independent frame
 change `q_t` is sampled. Its angle is uniform in `[-4, 4]` degrees and each normalized-coordinate
@@ -200,4 +202,4 @@ same device, dtype, batch size, and sequence length.
 | 2026-08-11 | Balanced the MNIST pair loss by fixed rotation/translation scales; widened pair-position support; named MNIST velocity regimes; changed the primary pose endpoint from relative prefixes to absolute oracle-initialized poses; made control horizons compatible. | A blinded runner audit and a debug seed exposed loss imbalance, device coupling, and position-support confounds before final evaluation. | Two non-final seeds (901/902) were inspected for debugging; no final seeds or final metrics. |
 | 2026-08-11 | Made the frozen YAML the authoritative source for every synthetic and MNIST sequence-magnitude grid; separated continuous pair-training ranges from discrete sequence grids; added resolved-config snapshots and distinct encoder/sample seed columns; restarted the incomplete synthetic job. | A pre-outcome provenance audit found that numerically matching module defaults, rather than the YAML values, drove sequence sampling, and that the vision record's `seed` field held the schedule seed. | No final metric had been written or inspected. The aborted 2,064-second MPS interval remains in the compute ledger. |
 | 2026-08-11 | Added a last-written completion sentinel with file hashes and fail-closed table validation; restarted the synthetic job a second time. | A pre-outcome artifact audit showed that a crashed directory could otherwise be mistaken for a complete run and that the analysis needed exact protocol-cell and pairing checks. | No final metric had been written or inspected. The second aborted 162-second MPS interval also remains in the ledger. |
-| 2026-08-11 | Added a held-out dynamic-frame covariance diagnostic for the frozen MNIST link encoder, with prespecified small frame changes, an oracle tier, and a separate raster-action residual. | An adversarial pre-run review noted that the algebraic frame law had only been audited with oracle links; this diagnostic directly tests how much of that law survives learned visual link estimation. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
+| 2026-08-11 | Added a prespecified development-set dynamic-frame covariance diagnostic for the frozen MNIST link encoder, with small frame changes, an oracle tier, and a separate raster-action residual. | An adversarial pre-run review noted that the algebraic frame law had only been audited with oracle links; this diagnostic directly tests how much of that law survives learned visual link estimation. Earlier debug work had already exposed transformed official-test examples, so it is not labeled held out. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
