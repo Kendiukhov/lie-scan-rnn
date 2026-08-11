@@ -1,0 +1,36 @@
+{
+  "calibration_complete_sha256": null,
+  "calibration_git_revision": null,
+  "calibration_path": null,
+  "command": [
+    "scripts/run_vision.py",
+    "--output",
+    "artifacts/runs/vision_checkpoint_smoke_v2",
+    "--config",
+    "configs/pilot.yaml",
+    "--data-root",
+    "../projectively-consistent-flow-np/data",
+    "--device",
+    "mps",
+    "--smoke"
+  ],
+  "config_path": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/configs/pilot.yaml",
+  "config_sha256": "a689da23baa663f52c304922795e8d6fe37e4e452dcff64660accb1ca57887f9",
+  "created_at_utc": "2026-08-11T19:35:08.874740+00:00",
+  "git_revision": "3e97c848830828b2b4357f210bb7c30bc351d7df",
+  "git_status_porcelain": "",
+  "machine": "arm64",
+  "packages": {
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "pandas": "2.3.3",
+    "pyyaml": "6.0.3",
+    "scipy": "1.18.0",
+    "torch": "2.13.0",
+    "torchvision": "0.28.0"
+  },
+  "platform": "macOS-26.3-arm64-arm-64bit",
+  "python": "3.12.9 (main, Feb  4 2025, 14:38:38) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "torch_cuda_available": false,
+  "torch_mps_available": true
+}

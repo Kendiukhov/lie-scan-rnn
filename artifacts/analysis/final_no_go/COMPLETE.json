@@ -1,0 +1,53 @@
+{
+  "analysis_mode": "calibration_no_go",
+  "files": [
+    {
+      "bytes": 7019,
+      "path": "calibration_summary.json",
+      "sha256": "34be83ee30d2e3011776a5aba150ea78f27f38e905fe13389fd079ccbecfddd6"
+    },
+    {
+      "bytes": 4196,
+      "path": "primary_synthetic_effects.json",
+      "sha256": "a33fb945b8a5d359f87a0ec4c1f5f3a1001af87466da7c9e2215d34aaa03bc49"
+    },
+    {
+      "bytes": 19959,
+      "path": "synthetic_adjacent_summary.csv",
+      "sha256": "a3e9b98a9acfbbbaffd3407e8365f56f62a12acfb26bc9dc9f87e5570efeb556"
+    },
+    {
+      "bytes": 119694,
+      "path": "synthetic_radius_summary.csv",
+      "sha256": "2fa7bb5dd3b4f452261a9d07a5f719f9205474ae3ab009a87129af0d287d9bc9"
+    },
+    {
+      "bytes": 96961,
+      "path": "synthetic_summary.csv",
+      "sha256": "aa55ea8caadc450c2b68bfe2dc9c35b90912076fdf0d643291a52f3bc58467bc"
+    },
+    {
+      "bytes": 2650,
+      "path": "validation_report.json",
+      "sha256": "9a2276ca89e518f402cc4b45fe62570ffbb019c1b30a6156e0a5daa2ad147839"
+    }
+  ],
+  "official_test_loaded": false,
+  "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+  "status": "complete",
+  "visual_evidence_provenance": {
+    "excluded_retained_smoke": {
+      "evidential_status": "non_evidential",
+      "included_in_analysis": false,
+      "official_test_loaded": true,
+      "protocol_status": "gate_bypassing_smoke",
+      "relative_path": "artifacts/runs/vision_checkpoint_smoke_v2"
+    },
+    "reported_evidence": {
+      "official_test_loaded": false,
+      "scope": "reported_calibration_and_final_evidential_visual_runner",
+      "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule"
+    }
+  },
+  "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule"
+}

@@ -1,0 +1,122 @@
+{
+  "effect": "lie_scan_minus_baseline_final_landmark_rmse",
+  "effects": [
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "factorized",
+      "baseline_mean": 1.2560536190766667,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -1.3119415689732332,
+      "ci_upper": -1.2097556071302507,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -1.3126213695185798,
+        "23": -1.238177013506495,
+        "47": -1.2173616288205902
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -1.2560533372818883,
+      "relative_error_reduction": 0.9999997756506775
+    },
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "lie_additive",
+      "baseline_mean": 1.2560536190766667,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -1.3119415689732332,
+      "ci_upper": -1.2097556071302507,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -1.3126213695185798,
+        "23": -1.238177013506495,
+        "47": -1.2173616288205902
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -1.2560533372818883,
+      "relative_error_reduction": 0.9999997756506775
+    },
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "bch2",
+      "baseline_mean": 0.17957555200881337,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -0.18595019471432409,
+      "ci_upper": -0.17380600718954678,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -0.1853294828632984,
+        "23": -0.17463137200320195,
+        "47": -0.17876495577560472
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -0.179575270214035,
+      "relative_error_reduction": 0.999998430773147
+    },
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "gru",
+      "baseline_mean": 0.2899109920426667,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -0.29781026133052785,
+      "ci_upper": -0.2818196897250735,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -0.28668453941057975,
+        "23": -0.2924207608974951,
+        "47": -0.2906268304355901
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -0.28991071024788834,
+      "relative_error_reduction": 0.9999990279955362
+    },
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "independent_flow_gru",
+      "baseline_mean": 1.267984158475567,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -1.3247361979222505,
+      "ci_upper": -1.2205652651764816,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -1.32562218159958,
+        "23": -1.249789087715195,
+        "47": -1.2285403607275902
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -1.2679838766807883,
+      "relative_error_reduction": 0.9999997777615939
+    },
+    {
+      "all_seeds_reference_lower": true,
+      "baseline": "learned_pose_composer",
+      "baseline_mean": 0.28925731328633336,
+      "bootstrap_replicates": 2000,
+      "ci_lower": -0.30306087531106946,
+      "ci_upper": -0.27245644218201787,
+      "confidence_level": 0.95,
+      "metric": "final_landmark_rmse",
+      "per_seed_effects": {
+        "11": -0.2980359268905798,
+        "23": -0.29840723205649505,
+        "47": -0.2713279355275901
+      },
+      "reference": "lie_scan",
+      "reference_mean": 2.8179477836040887e-07,
+      "reference_minus_baseline": -0.289257031491555,
+      "relative_error_reduction": 0.9999990257989498
+    }
+  ],
+  "interpretation": "negative values favor Lie-Scan",
+  "scope": "synthetic_joint_order_and_velocity_shift_at_T24",
+  "uncertainty": "descriptive paired hierarchical bootstrap intervals over three fixed seeds; no null-hypothesis test was performed"
+}

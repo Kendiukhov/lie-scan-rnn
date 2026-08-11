@@ -1,0 +1,75 @@
+{
+  "analysis_mode": "calibration_no_go",
+  "calibration_input": {
+    "complete_sha256": "afa4eda5c38dc4151ada08761f533f4ca7b59840608c764e34a4e18d18a8c84f",
+    "consumer_revision": "31ac8366f0f3290d16ed946ff106d071062be4c5",
+    "failed_gates": [
+      "translation_edge_position_degradation"
+    ],
+    "gate_decision": "no_go",
+    "git_revision": "bc59fc8117c950a9c6e3222c994d1397535709ba",
+    "official_partitions_instantiated": [
+      "train"
+    ],
+    "official_test_loaded": false,
+    "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+    "passed_gates": 21,
+    "root": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/artifacts/calibrations/mnist_encoder_seed904",
+    "seed": 904,
+    "total_gates": 22
+  },
+  "config_compatibility": {
+    "synthetic_recorded_top_level_differences": [
+      "mnist"
+    ]
+  },
+  "config_path": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/configs/pilot.yaml",
+  "config_sha256": "a689da23baa663f52c304922795e8d6fe37e4e452dcff64660accb1ca57887f9",
+  "official_test_loaded": false,
+  "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+  "schema_version": 2,
+  "status": "validated",
+  "synthetic_input": {
+    "adjacent_table": {
+      "groups": 240,
+      "paired_units": 30000,
+      "rows": 240000
+    },
+    "complete_sha256": "9527c7b2a180c1144174d9a1a5ffc6b6ce6378748e405a193abe2dc0bdf784e3",
+    "expected_adjacent_rows": 240000,
+    "expected_result_rows": 888000,
+    "result_table": {
+      "groups": 888,
+      "paired_units": 111000,
+      "rows": 888000
+    },
+    "root": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/artifacts/runs/synthetic_final",
+    "training": {
+      "candidate_rows": 54,
+      "checkpoint_files": 9,
+      "history_rows": 2874,
+      "selected_rows": 9
+    }
+  },
+  "tolerances": {
+    "calibration_csv_recompute_atol": 1e-09,
+    "calibration_csv_recompute_rtol": 5e-07,
+    "float32_scan_serial_max_abs": 0.0001,
+    "float64_scan_serial_max_abs": 1e-10
+  },
+  "visual_evidence_provenance": {
+    "excluded_retained_smoke": {
+      "evidential_status": "non_evidential",
+      "included_in_analysis": false,
+      "official_test_loaded": true,
+      "protocol_status": "gate_bypassing_smoke",
+      "relative_path": "artifacts/runs/vision_checkpoint_smoke_v2"
+    },
+    "reported_evidence": {
+      "official_test_loaded": false,
+      "scope": "reported_calibration_and_final_evidential_visual_runner",
+      "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule"
+    }
+  },
+  "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule"
+}

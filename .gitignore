@@ -18,6 +18,11 @@ references/source_papers/
 artifacts/checkpoints/
 # Non-evidential end-to-end smoke outputs remain local; their timings stay in the compute ledger.
 artifacts/runs/*smoke*/
+# Retain the completed official-test code-path smoke as explicit provenance evidence.
+!artifacts/runs/vision_checkpoint_smoke_v2/
+!artifacts/runs/vision_checkpoint_smoke_v2/**
+# Keep macOS resource forks excluded even inside an unignored artifact tree.
+**/._*
 
 # LaTeX intermediates; the final manuscript PDF is retained under output/pdf/.
 paper/build/

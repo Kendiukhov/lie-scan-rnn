@@ -1,0 +1,90 @@
+{
+  "files": [
+    {
+      "bytes": 15224,
+      "path": "adjacent_swap.csv.gz",
+      "sha256": "6db37664f48fe854fcba14220ad4fbebeee2eeaf4164bf53c0dd1d3a3d194b7e"
+    },
+    {
+      "bytes": 1035,
+      "path": "aggregator_dataset_provenance.csv.gz",
+      "sha256": "98f8628674d6863df9924a87b7e8b638326648a390e3a360260cffa8e63a984b"
+    },
+    {
+      "bytes": 899,
+      "path": "aggregator_selected_configs.json",
+      "sha256": "f1d1634f429c0ae16f20b42a09a156c3c732d1ced5af82bc901a243d121ccfa0"
+    },
+    {
+      "bytes": 722,
+      "path": "aggregator_training_history.csv.gz",
+      "sha256": "641a8e137902f27d0b63b48082edfd732ff362619b2e6de88769e96a26bdd7d3"
+    },
+    {
+      "bytes": 1509,
+      "path": "aggregator_training_metadata.csv",
+      "sha256": "244a7be504f0961de1b0328eaff5da99e4185612f1b52451bb039706f9811357"
+    },
+    {
+      "bytes": 427269,
+      "path": "checkpoints/seed-11_encoder.pt",
+      "sha256": "02184cd75cf3c68120b9eaa8c7a43b1591aa94ceaa27d9d794112a7ccffa454d"
+    },
+    {
+      "bytes": 18181,
+      "path": "checkpoints/seed-11_gru.pt",
+      "sha256": "ffee68aa988528625897ccb1fdf57f7494860bb354d9c7c859d80347a84c4238"
+    },
+    {
+      "bytes": 33273,
+      "path": "checkpoints/seed-11_independent_flow_gru.pt",
+      "sha256": "3e48803eeef2f1883a089d8bb59e32530da2b063f187c8635d47520db59470a5"
+    },
+    {
+      "bytes": 9629,
+      "path": "checkpoints/seed-11_learned_pose_composer.pt",
+      "sha256": "669d01159f542111b6b99c625fab0b221459e5ca6f97c0f92d1bf3b055ac125d"
+    },
+    {
+      "bytes": 1755,
+      "path": "dataset_manifest.json",
+      "sha256": "1043ca96ceb2394ad25b11cdf37565d424edc8bf6e68a80fff12312c3ab2efe3"
+    },
+    {
+      "bytes": 2935,
+      "path": "encoder_covariance.csv.gz",
+      "sha256": "7be957c6b41e8832c3dc3b9d15d78b39bd66d902e8fe42401c1db1d1e3bf75f1"
+    },
+    {
+      "bytes": 261,
+      "path": "encoder_history.csv",
+      "sha256": "980f29ca7dfe2b0f9a747e7a1abb3db27ee46d70719a023f5aa085dd805779bf"
+    },
+    {
+      "bytes": 1107,
+      "path": "environment.json",
+      "sha256": "f2cd97951bb2eb8904456ca39deebba2cebe3de209c7bf3d9ebac14b4054849a"
+    },
+    {
+      "bytes": 5076,
+      "path": "link_diagnostics.csv.gz",
+      "sha256": "b9587663050125f7e03f60026c6fee911dcb88ba9748907329d8797efb900b58"
+    },
+    {
+      "bytes": 256631,
+      "path": "mnist_split_indices.csv.gz",
+      "sha256": "14c272de24fdda49ea2f033a9582866b2ffa40024288a321769afdab27b54fd7"
+    },
+    {
+      "bytes": 189160,
+      "path": "per_sequence.csv.gz",
+      "sha256": "0fcc37c9ebcd1ad8074c3c827f0e424a8b7341281bfe7fcecd8368fdd05539d2"
+    },
+    {
+      "bytes": 5983,
+      "path": "resolved_config.json",
+      "sha256": "5af87f443d4b8027b7140acf49acd1e6315ecd4db8c64806a591eb254df9185d"
+    }
+  ],
+  "status": "complete"
+}
