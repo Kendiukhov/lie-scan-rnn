@@ -135,7 +135,8 @@ trained for 47 epochs and selected epoch 41. It passed 21 of 22 gates. The sole 
 `0.0032920940`, ratio `3.3775949762`, with a frozen maximum of `2.0`.
 
 That `no_go` decision is part of the result. The protocol forbids another calibration seed,
-threshold adjustment, or inspection of official-test sequence metrics. Accordingly,
+threshold adjustment, or any new full-scale/evidential official-test run or promotion of test
+metrics for inference. Accordingly,
 `scripts/run_vision.py` is not a full-scale/evidential reproduction step for this release. No
 full-scale/evidential official-test endpoint was produced or promoted.
 
@@ -181,7 +182,7 @@ fails if its output path already exists, so it cannot silently replace either th
 analysis or a previous reproduction. This no-go path accepts only the synthetic and calibration
 artifacts; it neither reads nor summarizes `vision_checkpoint_smoke_v2`.
 
-Generate the five no-go publication figures from that fresh analysis:
+Generate the six no-go publication figures from that fresh analysis:
 
 ```bash
 python scripts/make_figures.py \
@@ -196,7 +197,8 @@ python scripts/make_figures.py \
 Before creating the output directory, figure generation validates the analysis completion
 inventory and its binding to the exact synthetic and calibration sentinels. It then emits both PDF
 and 300-dpi PNG versions of `architecture`, `synthetic_results`,
-`synthetic_all_conditions`, `calibration_no_go`, and `numerical_parallelism`. The output directory
+`synthetic_all_conditions`, `synthetic_adjacent_all_conditions`, `calibration_no_go`, and
+`numerical_parallelism`. The output directory
 must not already exist; there is no overwrite or force mode. The committed versions are in
 `paper/figures/` and should not be used as a reproduction target.
 

@@ -102,7 +102,7 @@ after which joint equivariance of `Phi` applies.
 
 This statement is conditional on correct or covariant links. A learned image-pair estimator is not
 automatically covariant, and an untextured or symmetric image may not identify a unique link. The
-completed sequence experiment therefore reports supplied links only. The planned full-scale,
+completed evidential sequence experiment therefore reports supplied links only. The planned full-scale,
 evidential learned-link tier was not run with a gate-approved encoder because its encoder failed the
 prespecified position-robustness calibration gate. A retained gate-bypassing smoke run is disclosed
 as non-evidential plumbing output.

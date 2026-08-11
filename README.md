@@ -1,4 +1,4 @@
-# Lie-Scan: Parallel Ordered Group Integration for Noncommuting Motions
+# Lie-Scan: Auditing Parallel Ordered Integration of Noncommuting Motions
 
 This repository contains the code, immutable artifacts, and manuscript for a controlled study of
 ordered motion integration in `SE(2)`. Lie-Scan represents every local transition as a group
@@ -44,11 +44,11 @@ across-seed standard deviations for seeds 11, 23, and 47; every method is evalua
 | BCH-2 | `0.1796 ± 0.0054` |
 | Learned pose composer | `0.2893 ± 0.0155` |
 | GRU | `0.2899 ± 0.0029` |
-| Factorized flows | `1.2561 ± 0.0501` |
+| Factorized / Lie-additive (identical on this endpoint) | `1.2561 ± 0.0501` |
 | Independent-flow GRU | `1.2680 ± 0.0510` |
 
 The paired Lie-Scan-minus-BCH-2 difference is `-0.1796`, with a descriptive 95% hierarchical
-bootstrap interval of `[-0.1861, -0.1737]`. Commuting rotation-only and translation-only controls
+bootstrap interval of `[-0.1860, -0.1738]`. Commuting rotation-only and translation-only controls
 remove the structural advantage, as expected. The exact-product result is conditional on supplied
 links and should not be read as evidence that an image encoder estimates those links accurately.
 
@@ -129,7 +129,7 @@ reproducibility guide for the generated file set and provenance details.
 - `artifacts/runs/scan_benchmark_v2_final/`: device-specific scan timings.
 - `artifacts/analysis/final_no_go/`: fail-closed summaries, primary synthetic effects, calibration
   stop record, validation report, and hashed completion inventory.
-- `paper/figures/`: five publication figures in matching PDF and PNG forms, generated from the
+- `paper/figures/`: six publication figures in matching PDF and PNG forms, generated from the
   completed no-go analysis, benchmark, and audits.
 - `artifacts/compute_ledger.csv`: successful, failed, smoke, and calibration intervals. The complete
   ledger records 1.54 hours of MPS-assigned wall time, well below the one-device-day budget; the

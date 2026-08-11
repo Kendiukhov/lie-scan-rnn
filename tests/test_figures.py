@@ -84,6 +84,39 @@ def test_incomplete_supplemental_facets_fail_closed() -> None:
         )
 
 
+def test_adjacent_swap_supplement_shows_both_regimes_and_all_lengths() -> None:
+    figures = _figures_module()
+    rows = []
+    for regime in ("train", "extrapolation"):
+        for length in (6, 12, 24):
+            for method, scale in (("lie_scan", 1e-7), ("bch2", 1e-2)):
+                rows.append(
+                    {
+                        "velocity_regime": regime,
+                        "sequence_length": length,
+                        "method": method,
+                        "pair_gap_abs_error_mean": scale * length,
+                        "pair_gap_abs_error_seed_std": 0.1 * scale * length,
+                    }
+                )
+
+    figure = figures.synthetic_adjacent_all_conditions_figure(
+        {"synthetic_adjacent": pd.DataFrame(rows)}
+    )
+
+    try:
+        assert len(figure.axes) == 2
+        assert [axis.get_title() for axis in figure.axes] == [
+            "Training magnitudes",
+            "Extrapolated magnitudes",
+        ]
+        for axis in figure.axes:
+            assert [int(tick) for tick in axis.get_xticks()] == [6, 12, 24]
+            assert len(axis.lines) == 2
+    finally:
+        figures.plt.close(figure)
+
+
 def test_encoder_covariance_figure_contains_three_separate_panels() -> None:
     figures = _figures_module()
     rows = []
@@ -165,6 +198,7 @@ def test_figure_cli_requires_exactly_one_visual_outcome() -> None:
         "architecture",
         "synthetic_results",
         "synthetic_all_conditions",
+        "synthetic_adjacent_all_conditions",
         "calibration_no_go",
         "numerical_parallelism",
     )
@@ -222,7 +256,7 @@ def test_calibration_no_go_figure_discloses_failure_and_test_stop() -> None:
         assert len(figure.axes) == 5
         all_text = " ".join(text.get_text() for axis in figure.axes for text in axis.texts)
         assert "21 / 22" in all_text
-        assert "not loaded by the reported" in all_text
+        assert "official test not loaded" in all_text
         assert "gate-bypassing smoke" in all_text
         assert "No official-test endpoint was produced" not in all_text
         assert any(line.get_ydata()[0] == pytest.approx(2.0) for line in figure.axes[3].lines)

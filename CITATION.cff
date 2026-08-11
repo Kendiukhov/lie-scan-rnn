@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata below."
-title: "Lie-Scan: Parallel Ordered Group Integration for Noncommuting Motions"
+title: "Lie-Scan: Auditing Parallel Ordered Integration of Noncommuting Motions"
 type: software
 authors:
   - family-names: Kendiukhov
@@ -14,8 +14,9 @@ abstract: >-
   Research artifact for ordered Lie-group integration of time-varying,
   noncommuting planar transformations. Exact-link synthetic experiments and
   numerical audits are complete. A prespecified validation-only MNIST encoder
-  calibration returned no-go, so no official-test visual sequence result is
-  claimed.
+  calibration returned no-go, so no full-scale/evidential official-test visual
+  sequence result is claimed. A retained calibration-bypassing smoke artifact
+  is explicitly non-evidential.
 keywords:
   - equivariance
   - Lie groups

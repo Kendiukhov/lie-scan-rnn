@@ -150,6 +150,7 @@ def figure_stems(arguments: argparse.Namespace) -> tuple[str, ...]:
         "architecture",
         "synthetic_results",
         "synthetic_all_conditions",
+        "synthetic_adjacent_all_conditions",
     )
     if arguments.calibration_no_go is not None:
         return (*common, "calibration_no_go", "numerical_parallelism")
@@ -197,6 +198,7 @@ def main() -> None:
         "architecture": architecture_figure(),
         "synthetic_results": synthetic_figure(inputs),
         "synthetic_all_conditions": synthetic_all_conditions_figure(inputs),
+        "synthetic_adjacent_all_conditions": synthetic_adjacent_all_conditions_figure(inputs),
         "numerical_parallelism": numerical_figure(inputs),
     }
     if arguments.calibration_no_go is not None:
@@ -536,7 +538,7 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
 
 
 def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
-    """Show every prespecified synthetic condition at every compatible length."""
+    """Show every non-paired endpoint condition at every compatible length."""
 
     summary = inputs["synthetic_summary"]
     require_exact_values(summary, "condition", SYNTHETIC_CONDITIONS, "synthetic conditions")
@@ -593,21 +595,108 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure.text(
         0.5,
         0.004,
-        "All compatible lengths and every named method except serial are shown.\n"
+        "All eight non-paired endpoint conditions and compatible lengths are shown.\n"
+        "Every named method except serial is included; the paired-swap diagnostic is separate.\n"
         "Lines are equal-seed means; bands show ±1 SD across seed means.\n"
-        "Serial is omitted because it duplicates Lie-Scan algebraically.",
+        "Serial duplicates Lie-Scan algebraically and is omitted.",
         ha="center",
         va="bottom",
         fontsize=8.0,
         color="#444444",
     )
     figure.suptitle(
-        "Synthetic results across all prespecified conditions",
+        "Synthetic endpoint results; paired-swap diagnostic shown separately",
         fontsize=12,
         weight="bold",
         y=0.997,
     )
     figure.tight_layout(rect=(0.035, 0.15, 0.995, 0.965), h_pad=1.8, w_pad=1.8)
+    return figure
+
+
+def synthetic_adjacent_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
+    """Show paired adjacent-swap recovery across both regimes and every length."""
+
+    adjacent = inputs["synthetic_adjacent"]
+    required = {
+        "velocity_regime",
+        "sequence_length",
+        "method",
+        "pair_gap_abs_error_mean",
+        "pair_gap_abs_error_seed_std",
+    }
+    missing = required - set(adjacent)
+    if missing:
+        raise ValueError(f"adjacent-swap summary is missing columns: {sorted(missing)}")
+    regimes = ("train", "extrapolation")
+    require_exact_values(adjacent, "velocity_regime", regimes, "adjacent-swap regimes")
+    methods = tuple(method for method in methods_in(adjacent) if method != "serial")
+    if not methods:
+        raise ValueError("adjacent-swap summary contains no non-serial methods")
+    lengths = sorted(int(value) for value in adjacent["sequence_length"].unique())
+
+    figure, axes = plt.subplots(1, 2, figsize=(7.2, 3.7), sharex=True, sharey=True)
+    for axis, regime in zip(axes, regimes, strict=True):
+        regime_rows = adjacent.loc[adjacent["velocity_regime"] == regime]
+        for method in methods:
+            rows = regime_rows.loc[regime_rows["method"] == method].sort_values(
+                "sequence_length"
+            )
+            if rows.empty or rows["sequence_length"].nunique() != len(lengths):
+                raise ValueError(
+                    f"adjacent-swap supplement has incomplete lengths for {regime}/{method}"
+                )
+            label, color, marker, linestyle = style_for(method)
+            x_values = rows["sequence_length"].to_numpy(dtype=float)
+            means = rows["pair_gap_abs_error_mean"].to_numpy(dtype=float)
+            std = rows["pair_gap_abs_error_seed_std"].to_numpy(dtype=float)
+            axis.plot(
+                x_values,
+                means,
+                label=label,
+                color=color,
+                marker=marker,
+                linestyle=linestyle,
+            )
+            axis.fill_between(
+                x_values,
+                np.maximum(means - std, np.finfo(float).tiny),
+                means + std,
+                color=color,
+                alpha=0.10,
+                linewidth=0.0,
+            )
+        axis.set_title(REGIME_STYLE[regime][0])
+        axis.set_xscale("log", base=2)
+        axis.set_yscale("log")
+        axis.set_xticks(lengths, [str(length) for length in lengths])
+        axis.set_xlabel("Sequence length $T$")
+    axes[0].set_ylabel("Absolute paired-gap error (pose units)")
+    add_panel_labels(axes)
+    figure.legend(
+        handles=method_legend_handles(methods),
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.075),
+        ncol=4,
+    )
+    figure.text(
+        0.5,
+        0.008,
+        "Absolute error between predicted and true endpoint displacement after one adjacent swap.\n"
+        "All non-serial methods and lengths are shown; factorized and Lie-additive curves "
+        "overlap visually.",
+        ha="center",
+        va="bottom",
+        fontsize=7.5,
+        color="#444444",
+    )
+    figure.suptitle(
+        "Adjacent-swap recovery across the complete paired grid",
+        fontsize=12,
+        weight="bold",
+        y=0.995,
+    )
+    figure.tight_layout(rect=(0.025, 0.25, 0.995, 0.92), w_pad=2.0)
     return figure
 
 
@@ -729,16 +818,17 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     gate_axis.text(
         0.02,
         0.28,
-        "Official test not loaded by the reported\n"
-        "calibration/final runner.",
+        "Reported calibration/final runner:\n"
+        "official test not loaded.",
         transform=gate_axis.transAxes,
         fontsize=7.0,
     )
     gate_axis.text(
         0.02,
-        0.06,
-        "A gate-bypassing smoke loaded test data;\n"
-        "not evidence. Full-scale run stopped.",
+        0.02,
+        "A gate-bypassing smoke\n"
+        "loaded test data; it is not evidence.\n"
+        "Full-scale run stopped.",
         transform=gate_axis.transAxes,
         fontsize=7.0,
         weight="bold",
