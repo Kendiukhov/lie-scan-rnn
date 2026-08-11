@@ -163,6 +163,7 @@ class ComputeInterval(AbstractContextManager["ComputeInterval"]):
                     "status",
                     "notes",
                 ],
+                lineterminator="\n",
             )
             if not exists:
                 writer.writeheader()

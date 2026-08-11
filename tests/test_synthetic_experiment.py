@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from lie_scan.models import LearnedPoseComposer
-from lie_scan.synthetic import sample_repeated_word_batch
+from lie_scan.synthetic import VelocityRegime, sample_repeated_word_batch
 from lie_scan.synthetic_experiment import (
     ANALYTIC_METHODS,
     EVALUATION_CONDITIONS,
@@ -163,6 +163,52 @@ def test_actual_horizon_api_skips_incompatible_control_lengths() -> None:
     control_rows = records[records["condition"].isin(EVALUATION_CONDITIONS[5:])]
     assert control_rows["sequence_length"].eq(12).all()
     assert control_rows["num_blocks"].eq(3).all()
+
+
+def test_runner_uses_explicit_velocity_regimes_instead_of_module_defaults() -> None:
+    regimes = {
+        "train": VelocityRegime((1.0,), (0.1,)),
+        "interpolation": VelocityRegime((2.0,), (0.2,)),
+        "extrapolation": VelocityRegime((3.0,), (0.3,)),
+    }
+    experiment = run_synthetic_experiment(
+        candidate_configs=(
+            TrainingConfig(
+                hidden_size=2,
+                learning_rate=1e-2,
+                batch_size=1,
+                max_epochs=1,
+                patience=1,
+            ),
+        ),
+        seeds=(5,),
+        train_sequences=1,
+        validation_sequences=1,
+        test_sequences=1,
+        train_num_words=(1,),
+        evaluation_sequence_lengths=(6,),
+        evaluation_batch_size=1,
+        velocity_regimes=regimes,
+        device="cpu",
+    )
+
+    observed = (
+        experiment.records.groupby("condition")
+        .first()[["rotation_degrees_min", "translation_magnitude_min"]]
+        .to_dict("index")
+    )
+    assert observed["even"] == {
+        "rotation_degrees_min": pytest.approx(1.0),
+        "translation_magnitude_min": pytest.approx(0.1),
+    }
+    assert observed["interpolation"] == {
+        "rotation_degrees_min": pytest.approx(2.0),
+        "translation_magnitude_min": pytest.approx(0.2),
+    }
+    assert observed["joint"] == {
+        "rotation_degrees_min": pytest.approx(3.0),
+        "translation_magnitude_min": pytest.approx(0.3),
+    }
 
 
 def test_selection_metadata_cannot_depend_on_test_results(

@@ -183,6 +183,25 @@ def test_named_mnist_velocity_regimes_preserve_their_labels(regime_name: str) ->
     )
 
 
+def test_sampling_wrapper_accepts_config_supplied_named_velocity_regime() -> None:
+    configured = {"configured_train": VelocityRegime((3.0,), (0.0125,))}
+    sequences = sample_rendered_sequences(
+        _asymmetric_images(5),
+        torch.arange(5),
+        condition="even",
+        batch_size=2,
+        num_blocks=1,
+        velocity_regime="configured_train",
+        velocity_regimes=configured,
+        seed=37,
+        canvas_size=17,
+    )
+
+    assert sequences.velocity_regime == "configured_train"
+    assert sequences.rotation_degrees.unique().item() == pytest.approx(3.0)
+    assert sequences.translation_magnitudes.unique().item() == pytest.approx(0.0125)
+
+
 def test_balanced_pose_loss_uses_fixed_rotation_and_translation_scales() -> None:
     rotation_scale = 0.2
     translation_scale = 0.07
@@ -363,6 +382,22 @@ def test_evaluation_shares_links_and_returns_tidy_pose_and_image_rows() -> None:
     assert set(rows["digit_label"]) == {3, 9}
     assert set(rows["pose_frame"]) == {"absolute_canvas"}
     assert not rows[[*POSE_METRIC_COLUMNS, *IMAGE_METRIC_COLUMNS]].isna().any().any()
+
+    decomposition_columns = [
+        f"{prefix}_{metric}"
+        for prefix in ("aggregation", "link_propagation")
+        for metric in POSE_METRIC_COLUMNS
+    ]
+    assert not rows[decomposition_columns].isna().any().any()
+
+    scan_rows = rows.query("method == 'lie_scan'")
+    assert scan_rows[[f"aggregation_{metric}" for metric in POSE_METRIC_COLUMNS]].max().max() < 1e-7
+    for _, tier_rows in rows.groupby(["link_tier", "sequence_id"]):
+        for metric in POSE_METRIC_COLUMNS:
+            assert tier_rows[f"link_propagation_{metric}"].nunique() == 1
+        tier_scan = tier_rows.query("method == 'lie_scan'").iloc[0]
+        for metric in POSE_METRIC_COLUMNS:
+            assert tier_scan[f"link_propagation_{metric}"] == pytest.approx(tier_scan[metric])
 
     oracle_scan = rows.query("link_tier == 'oracle_link' and method == 'lie_scan'")
     assert oracle_scan["final_landmark_rmse"].max() < 1e-12

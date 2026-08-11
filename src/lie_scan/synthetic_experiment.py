@@ -36,8 +36,10 @@ from lie_scan.scan import (
     serial_prefix,
 )
 from lie_scan.synthetic import (
+    VELOCITY_REGIMES,
     Primitive,
     SyntheticBatch,
+    VelocityRegime,
     homogeneous_matrix_prefix_targets,
     sample_control_batch,
     sample_repeated_word_batch,
@@ -411,6 +413,7 @@ def run_synthetic_experiment(
     dtype: str | torch.dtype = torch.float32,
     evaluation_batch_size: int = 512,
     training_magnitude_jitter_fraction: float = 0.05,
+    velocity_regimes: Mapping[str, VelocityRegime] | None = None,
     deterministic_algorithms: bool = True,
     deterministic_warn_only: bool = True,
 ) -> SyntheticExperimentResult:
@@ -451,6 +454,7 @@ def run_synthetic_experiment(
     ):
         raise ValueError("training_magnitude_jitter_fraction must be finite and in [0, 1)")
     configurations = _normalize_candidate_configs(candidate_configs)
+    resolved_velocity_regimes = _normalize_velocity_regimes(velocity_regimes)
 
     selected_models: dict[tuple[int, str], nn.Module] = {}
     selected_configs: dict[tuple[int, str], TrainingConfig] = {}
@@ -469,12 +473,14 @@ def run_synthetic_experiment(
             training_lengths,
             seed=_derive_seed(seed, 10_000),
             magnitude_jitter_fraction=training_magnitude_jitter_fraction,
+            velocity_regime=resolved_velocity_regimes["train"],
         )
         validation_batches = _sample_even_datasets(
             validation_sequences,
             training_lengths,
             seed=_derive_seed(seed, 20_000),
             magnitude_jitter_fraction=training_magnitude_jitter_fraction,
+            velocity_regime=resolved_velocity_regimes["train"],
         )
         training_fingerprints = _batch_fingerprints(training_batches)
         validation_fingerprints = _batch_fingerprints(validation_batches)
@@ -516,6 +522,7 @@ def run_synthetic_experiment(
                 test_sequences=test_sequences,
                 num_words=num_blocks,
                 seed=sample_seed,
+                velocity_regimes=resolved_velocity_regimes,
             )
             training_fingerprints, validation_fingerprints = support_fingerprints[seed]
             record_frames.extend(
@@ -685,6 +692,7 @@ def _sample_even_datasets(
     *,
     seed: int,
     magnitude_jitter_fraction: float,
+    velocity_regime: VelocityRegime,
 ) -> list[SyntheticBatch]:
     quotient, remainder = divmod(total_sequences, len(num_words_values))
     datasets: list[SyntheticBatch] = []
@@ -695,7 +703,7 @@ def _sample_even_datasets(
                 count,
                 num_words,
                 parity="even",
-                velocity_regime="train",
+                velocity_regime=velocity_regime,
                 seed=_derive_seed(seed, index),
             )
             datasets.append(
@@ -716,6 +724,7 @@ def _sample_evaluation_batch(
     test_sequences: int,
     num_words: int,
     seed: int,
+    velocity_regimes: Mapping[str, VelocityRegime],
 ) -> tuple[SyntheticBatch, dict[str, str]]:
     repeated_conditions: dict[str, tuple[Literal["even", "odd"], str]] = {
         "even": ("even", "train"),
@@ -730,7 +739,7 @@ def _sample_evaluation_batch(
             test_sequences,
             num_words,
             parity=parity,
-            velocity_regime=velocity_regime,
+            velocity_regime=velocity_regimes[velocity_regime],
             seed=seed,
         )
         return (
@@ -755,7 +764,7 @@ def _sample_evaluation_batch(
         test_sequences,
         num_words,
         control=control,  # type: ignore[arg-type]
-        velocity_regime="train",
+        velocity_regime=velocity_regimes["train"],
         seed=seed,
     )
     return (
@@ -961,6 +970,42 @@ def _normalize_candidate_configs(
         if not values or any(not isinstance(value, TrainingConfig) for value in values):
             raise ValueError(f"{model_name} must have at least one TrainingConfig")
         normalized[model_name] = values
+    return normalized
+
+
+def _normalize_velocity_regimes(
+    regimes: Mapping[str, VelocityRegime] | None,
+) -> dict[str, VelocityRegime]:
+    """Validate the three named magnitude grids used by the frozen experiment."""
+
+    source = VELOCITY_REGIMES if regimes is None else regimes
+    required = {"train", "interpolation", "extrapolation"}
+    missing = required - set(source)
+    extra = set(source) - required
+    if missing or extra:
+        raise ValueError(
+            "velocity_regimes must contain exactly train, interpolation, and extrapolation; "
+            f"missing={sorted(missing)}, extra={sorted(extra)}"
+        )
+    normalized: dict[str, VelocityRegime] = {}
+    for name in sorted(required):
+        regime = source[name]
+        if not isinstance(regime, VelocityRegime):
+            raise TypeError(f"velocity_regimes[{name!r}] must be a VelocityRegime")
+        for field_name, values in (
+            ("rotation_degrees", regime.rotation_degrees),
+            ("translation_magnitudes", regime.translation_magnitudes),
+        ):
+            if not values or any(not math.isfinite(value) or value <= 0.0 for value in values):
+                raise ValueError(
+                    f"velocity_regimes[{name!r}].{field_name} must be finite and positive"
+                )
+            if len(set(values)) != len(values):
+                raise ValueError(f"velocity_regimes[{name!r}].{field_name} has duplicates")
+        normalized[name] = VelocityRegime(
+            tuple(float(value) for value in regime.rotation_degrees),
+            tuple(float(value) for value in regime.translation_magnitudes),
+        )
     return normalized
 
 

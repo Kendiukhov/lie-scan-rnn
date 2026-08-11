@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
+from dataclasses import asdict
 from pathlib import Path
 
 import pandas as pd
@@ -21,7 +22,7 @@ from lie_scan.provenance import (
     write_dataframe,
     write_json,
 )
-from lie_scan.synthetic import SyntheticBatch, adjacent_rotation_translation_swap
+from lie_scan.synthetic import SyntheticBatch, VelocityRegime, adjacent_rotation_translation_swap
 from lie_scan.synthetic_experiment import resolve_device
 from lie_scan.vision import pad_to_canvas, sample_frame_pairs
 from lie_scan.vision_experiment import (
@@ -33,6 +34,7 @@ from lie_scan.vision_experiment import (
     load_mnist_splits,
     local_link_diagnostics,
     sample_rendered_sequences,
+    tag_evaluation_records,
     train_pair_transition_encoder,
 )
 
@@ -75,10 +77,45 @@ def main() -> None:
     patience = 2 if arguments.smoke else vision["patience"]
     permutation_lengths = [6] if arguments.smoke else vision["sequence_lengths"]
     control_lengths = [4] if arguments.smoke else vision["control_sequence_lengths"]
+    velocity_regimes = {
+        "mnist_train": VelocityRegime(
+            tuple(vision["sequence_train_rotation_degrees"]),
+            tuple(vision["sequence_train_translation"]),
+        ),
+        "mnist_interpolation": VelocityRegime(
+            tuple(vision["sequence_interpolation_rotation_degrees"]),
+            tuple(vision["sequence_interpolation_translation"]),
+        ),
+        "mnist_extrapolation": VelocityRegime(
+            tuple(vision["sequence_extrapolation_rotation_degrees"]),
+            tuple(vision["sequence_extrapolation_translation"]),
+        ),
+    }
 
     manifest = environment_manifest(repository=repository, config_path=arguments.config)
     splits = load_mnist_splits(arguments.data_root, download=arguments.download)
     arguments.output.mkdir(parents=True)
+    write_json(
+        arguments.output / "resolved_config.json",
+        {
+            "source_config": config,
+            "runtime": {
+                "smoke": arguments.smoke,
+                "device": device,
+                "seeds": list(seeds),
+                "train_pairs_per_epoch": train_pairs,
+                "validation_pairs": validation_pairs,
+                "test_sequences_per_condition": test_sequences,
+                "permutation_lengths": list(permutation_lengths),
+                "control_lengths": list(control_lengths),
+                "max_epochs": max_epochs,
+                "patience": patience,
+                "velocity_regimes": {
+                    name: asdict(regime) for name, regime in velocity_regimes.items()
+                },
+            },
+        },
+    )
     write_dataframe(
         arguments.output / "mnist_split_indices.csv.gz",
         pd.concat(
@@ -137,9 +174,9 @@ def main() -> None:
                 patience=patience,
                 learning_rate=vision["learning_rate"],
                 rotation_range=tuple(
-                    math.radians(value) for value in vision["train_rotation_degrees"]
+                    math.radians(value) for value in vision["pair_train_rotation_range_degrees"]
                 ),
-                translation_range=tuple(vision["train_translation"]),
+                translation_range=tuple(vision["pair_train_translation_range"]),
                 initial_translation_range=tuple(vision["encoder_initial_translation"]),
                 rotation_scale=math.radians(vision["rotation_loss_scale_degrees"]),
                 translation_scale=vision["translation_loss_scale"],
@@ -179,6 +216,7 @@ def main() -> None:
                     canvas_size=vision["canvas_size"],
                     initial_translation_range=tuple(vision["sequence_initial_translation"]),
                     base_indices=splits.test.base_indices,
+                    velocity_regimes=velocity_regimes,
                 )
                 records = evaluate_vision_sequences(
                     sequences,
@@ -187,9 +225,14 @@ def main() -> None:
                     device=device,
                     include_oracle=True,
                 )
-                records.insert(3, "evaluation_condition", name)
-                records.insert(4, "sample_seed", sample_seed)
-                record_frames.append(records)
+                record_frames.append(
+                    tag_evaluation_records(
+                        records,
+                        encoder_seed=seed,
+                        evaluation_condition=name,
+                        sample_seed=sample_seed,
+                    )
+                )
             adjacent_frames.append(
                 evaluate_adjacent_swaps(
                     fitted.encoder,
@@ -201,6 +244,7 @@ def main() -> None:
                     initial_translation_range=tuple(vision["sequence_initial_translation"]),
                     batch_size=vision["batch_size"],
                     device=device,
+                    velocity_regimes=velocity_regimes,
                 )
             )
             diagnostic_frames.append(
@@ -211,10 +255,16 @@ def main() -> None:
                     pair_count=min(32 if arguments.smoke else 5_000, len(splits.test)),
                     canvas_size=vision["canvas_size"],
                     initial_translation_range=tuple(vision["encoder_initial_translation"]),
-                    train_rotation_degrees=tuple(vision["train_rotation_degrees"]),
-                    train_translation=tuple(vision["train_translation"]),
-                    extrap_rotation_degrees=tuple(vision["extrap_rotation_degrees"]),
-                    extrap_translation=tuple(vision["extrap_translation"]),
+                    train_rotation_degrees=tuple(vision["pair_train_rotation_range_degrees"]),
+                    train_translation=tuple(vision["pair_train_translation_range"]),
+                    extrap_rotation_degrees=(
+                        velocity_regimes["mnist_extrapolation"].rotation_degrees[0],
+                        velocity_regimes["mnist_extrapolation"].rotation_degrees[-1],
+                    ),
+                    extrap_translation=(
+                        velocity_regimes["mnist_extrapolation"].translation_magnitudes[0],
+                        velocity_regimes["mnist_extrapolation"].translation_magnitudes[-1],
+                    ),
                     batch_size=vision["batch_size"],
                     device=device,
                 )
@@ -255,6 +305,7 @@ def evaluate_adjacent_swaps(
     initial_translation_range: tuple[float, float],
     batch_size: int,
     device: str,
+    velocity_regimes: dict[str, VelocityRegime],
 ) -> pd.DataFrame:
     """Measure recovery of the endpoint contrast induced by local order swaps."""
 
@@ -275,6 +326,7 @@ def evaluate_adjacent_swaps(
                 canvas_size=canvas_size,
                 initial_translation_range=initial_translation_range,
                 base_indices=test_partition.base_indices,
+                velocity_regimes=velocity_regimes,
             )
             original_program = SyntheticBatch(
                 token_ids=original.token_ids.cpu(),

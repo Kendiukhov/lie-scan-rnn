@@ -29,12 +29,14 @@ mnist:
   train_pairs: 30000
   validation_pairs: 5000
   test_sequences: 500
-  train_rotation_degrees: [4.0, 12.0]
-  train_translation: [0.03, 0.08]
-  interpolation_rotation_degrees: [6.0, 10.0]
-  interpolation_translation: [0.04, 0.07]
-  extrap_rotation_degrees: [16.0, 24.0]
-  extrap_translation: [0.10, 0.16]
+  pair_train_rotation_range_degrees: [4.0, 12.0]
+  pair_train_translation_range: [0.03, 0.08]
+  sequence_train_rotation_degrees: [4.0, 8.0, 12.0]
+  sequence_train_translation: [0.03, 0.055, 0.08]
+  sequence_interpolation_rotation_degrees: [6.0, 10.0]
+  sequence_interpolation_translation: [0.04, 0.07]
+  sequence_extrapolation_rotation_degrees: [16.0, 20.0, 24.0]
+  sequence_extrapolation_translation: [0.10, 0.13, 0.16]
   sequence_lengths: [6, 12, 24]
   control_sequence_lengths: [4, 12, 24]
   encoder_initial_translation: [-0.45, 0.45]

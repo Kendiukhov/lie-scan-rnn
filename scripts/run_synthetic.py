@@ -25,10 +25,15 @@ from lie_scan.scan import (
     parallel_prefix,
     serial_prefix,
 )
-from lie_scan.synthetic import adjacent_rotation_translation_swap, sample_repeated_word_batch
+from lie_scan.synthetic import (
+    VelocityRegime,
+    adjacent_rotation_translation_swap,
+    sample_repeated_word_batch,
+)
 from lie_scan.synthetic_experiment import (
     LEARNED_METHODS,
     candidate_grid,
+    resolve_device,
     run_synthetic_experiment,
 )
 
@@ -55,7 +60,7 @@ def main() -> None:
     config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
     synthetic = config["synthetic"]
     gru = synthetic["gru"]
-    device = arguments.device or config["device"]
+    device = str(resolve_device(arguments.device or config["device"]))
 
     train_sequences = 256 if arguments.smoke else synthetic["train_sequences"]
     validation_sequences = 64 if arguments.smoke else synthetic["validation_sequences"]
@@ -74,8 +79,42 @@ def main() -> None:
         max_epochs=max_epochs,
         patience=patience,
     )
+    velocity_regimes = {
+        "train": VelocityRegime(
+            tuple(synthetic["train_rotation_degrees"]),
+            tuple(synthetic["train_translation"]),
+        ),
+        "interpolation": VelocityRegime(
+            tuple(synthetic["interpolation_rotation_degrees"]),
+            tuple(synthetic["interpolation_translation"]),
+        ),
+        "extrapolation": VelocityRegime(
+            tuple(synthetic["extrapolation_rotation_degrees"]),
+            tuple(synthetic["extrapolation_translation"]),
+        ),
+    }
     manifest = environment_manifest(repository=repository, config_path=arguments.config)
     arguments.output.mkdir(parents=True)
+    write_json(
+        arguments.output / "resolved_config.json",
+        {
+            "source_config": config,
+            "runtime": {
+                "smoke": arguments.smoke,
+                "device": device,
+                "dtype": config["dtype"],
+                "seeds": list(seeds),
+                "train_sequences": train_sequences,
+                "validation_sequences": validation_sequences,
+                "test_sequences_per_condition": test_sequences,
+                "evaluation_sequence_lengths": list(evaluation_lengths),
+                "candidate_configs": [asdict(candidate) for candidate in candidates],
+                "velocity_regimes": {
+                    name: asdict(regime) for name, regime in velocity_regimes.items()
+                },
+            },
+        },
+    )
     ledger = repository / "artifacts" / "compute_ledger.csv"
     with ComputeInterval(
         ledger,
@@ -95,12 +134,14 @@ def main() -> None:
             dtype=config["dtype"],
             evaluation_batch_size=gru["batch_size"],
             training_magnitude_jitter_fraction=synthetic["training_magnitude_jitter_fraction"],
+            velocity_regimes=velocity_regimes,
         )
         adjacent_swap = evaluate_adjacent_swaps(
             experiment.models,
             seeds=seeds,
             sequence_lengths=evaluation_lengths,
             sequences_per_condition=test_sequences,
+            velocity_regimes=velocity_regimes,
         )
 
     write_dataframe(arguments.output / "per_sequence.csv.gz", experiment.records)
@@ -139,6 +180,7 @@ def evaluate_adjacent_swaps(
     seeds: list[int] | tuple[int, ...],
     sequence_lengths: list[int] | tuple[int, ...],
     sequences_per_condition: int,
+    velocity_regimes: dict[str, VelocityRegime],
 ) -> pd.DataFrame:
     """Evaluate paired programs that differ by one local mixed-generator swap per word."""
 
@@ -155,7 +197,7 @@ def evaluate_adjacent_swaps(
                     sequences_per_condition,
                     length // 6,
                     parity="even",
-                    velocity_regime=regime,
+                    velocity_regime=velocity_regimes[regime],
                     seed=sample_seed,
                 )
                 swapped, _ = adjacent_rotation_translation_swap(

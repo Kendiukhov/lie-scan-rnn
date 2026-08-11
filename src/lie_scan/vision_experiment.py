@@ -86,6 +86,11 @@ IMAGE_METRIC_COLUMNS = (
     "path_foreground_iou",
     "final_foreground_iou",
 )
+DECOMPOSITION_METRIC_COLUMNS = tuple(
+    f"{prefix}_{metric}"
+    for prefix in ("aggregation", "link_propagation")
+    for metric in POSE_METRIC_COLUMNS
+)
 RESULT_COLUMNS = (
     "sequence_id",
     "base_index",
@@ -101,6 +106,7 @@ RESULT_COLUMNS = (
     "pose_frame",
     *POSE_METRIC_COLUMNS,
     *IMAGE_METRIC_COLUMNS,
+    *DECOMPOSITION_METRIC_COLUMNS,
 )
 
 
@@ -698,6 +704,7 @@ def sample_rendered_sequences(
     initial_angle_range: tuple[float, float] = (-math.pi, math.pi),
     initial_translation_range: tuple[float, float] = (-0.12, 0.12),
     base_indices: torch.Tensor | None = None,
+    velocity_regimes: Mapping[str, VelocityRegime] | None = None,
 ) -> RenderedSequenceBatch:
     """Select source digits and build an even, odd, or control sequence batch.
 
@@ -734,8 +741,11 @@ def sample_rendered_sequences(
     selected_labels = _index_first_dimension(digit_labels, selected_positions)
     selected_base_indices = _index_first_dimension(base_indices, selected_positions)
 
+    named_velocity_regimes = (
+        MNIST_VELOCITY_REGIMES if velocity_regimes is None else velocity_regimes
+    )
     resolved_velocity_regime = (
-        MNIST_VELOCITY_REGIMES.get(velocity_regime, velocity_regime)
+        named_velocity_regimes.get(velocity_regime, velocity_regime)
         if isinstance(velocity_regime, str)
         else velocity_regime
     )
@@ -878,6 +888,28 @@ def evaluate_vision_sequences(
                         model_links = shared_links.to(device=model_device, dtype=model_dtype)
                         predictions[name] = model(model_links)
 
+                    # The ordered product is the conditional reference for this exact tensor of
+                    # links.  Comparing each aggregator with that reference isolates aggregation
+                    # error from link-estimation error.  These diagnostics are not additive:
+                    # aggregation bias can reinforce or cancel encoder bias in the total error.
+                    reference_prefixes = predictions["lie_scan"]
+                    reference_initial_poses = sequences.initial_poses[start:stop].to(
+                        device=reference_prefixes.device,
+                        dtype=reference_prefixes.dtype,
+                    )
+                    reference_absolute_poses = compose(
+                        reference_prefixes,
+                        reference_initial_poses[:, None, :],
+                    )
+                    reference_targets = sequences.absolute_target_poses[start:stop].to(
+                        device=reference_prefixes.device,
+                        dtype=reference_prefixes.dtype,
+                    )
+                    link_propagation_metrics = per_sequence_pose_metrics(
+                        reference_absolute_poses,
+                        reference_targets,
+                    )
+
                     for method, predicted_prefixes in predictions.items():
                         expected_shape = (stop - start, sequences.sequence_length, 4)
                         if predicted_prefixes.shape != expected_shape:
@@ -901,6 +933,14 @@ def evaluate_vision_sequences(
                         pose_metrics = per_sequence_pose_metrics(
                             predicted_absolute_poses,
                             target_absolute_poses,
+                        )
+                        aggregation_reference = reference_absolute_poses.to(
+                            device=predicted_prefixes.device,
+                            dtype=predicted_prefixes.dtype,
+                        )
+                        aggregation_metrics = per_sequence_pose_metrics(
+                            predicted_absolute_poses,
+                            aggregation_reference,
                         )
                         source_images = sequences.source_images[start:stop].to(
                             device=predicted_prefixes.device
@@ -927,13 +967,47 @@ def evaluate_vision_sequences(
                             method=method,
                             prediction_device=str(predicted_prefixes.device),
                             prediction_dtype=str(predicted_prefixes.dtype).removeprefix("torch."),
-                            metrics={**pose_metrics, **image_metrics},
+                            metrics={
+                                **pose_metrics,
+                                **image_metrics,
+                                **{
+                                    f"aggregation_{name}": values
+                                    for name, values in aggregation_metrics.items()
+                                },
+                                **{
+                                    f"link_propagation_{name}": values
+                                    for name, values in link_propagation_metrics.items()
+                                },
+                            },
                         )
     finally:
         for name, model in learned_aggregators.items():
             model.train(model_modes[name])
 
     return pd.DataFrame.from_records(records, columns=RESULT_COLUMNS)
+
+
+def tag_evaluation_records(
+    records: pd.DataFrame,
+    *,
+    encoder_seed: int,
+    evaluation_condition: str,
+    sample_seed: int,
+) -> pd.DataFrame:
+    """Attach experiment-level identifiers without conflating two distinct seeds.
+
+    :class:`RenderedSequenceBatch` stores the seed that generated a particular schedule.  The
+    outer experiment seed instead identifies the independently trained encoder and is the cluster
+    used for statistical summaries.  Keeping both columns prevents accidental pseudo-replication.
+    """
+
+    if "seed" not in records:
+        raise ValueError("evaluation records must contain the rendered-sequence seed")
+    tagged = records.copy()
+    tagged["seed"] = encoder_seed
+    tagged.insert(min(3, len(tagged.columns)), "evaluation_condition", evaluation_condition)
+    tagged.insert(min(4, len(tagged.columns)), "sample_seed", sample_seed)
+    return tagged
 
 
 def _extract_mnist_tensors(dataset: Any) -> tuple[torch.Tensor, torch.Tensor]:
@@ -1132,7 +1206,11 @@ def _append_metric_records(
         record.update(
             {
                 name: float(metric_values[name][offset])
-                for name in (*POSE_METRIC_COLUMNS, *IMAGE_METRIC_COLUMNS)
+                for name in (
+                    *POSE_METRIC_COLUMNS,
+                    *IMAGE_METRIC_COLUMNS,
+                    *DECOMPOSITION_METRIC_COLUMNS,
+                )
             }
         )
         records.append(record)
