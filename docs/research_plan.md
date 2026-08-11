@@ -1,6 +1,15 @@
-# Pre-outcome research plan
+# Frozen research plan and recorded outcomes
 
 **Frozen before outcome inspection:** 2026-08-11 (Europe/London)
+
+**Final status:** The synthetic study, numerical audits, and timing benchmark are complete. The
+amended one-shot seed-904 MNIST encoder calibration returned `no_go`: 21 of 22 gates passed, but
+the translation edge-to-central normalized position-error ratio was `3.377594976`, above the
+prespecified limit of `2.0`. Following the frozen stopping rule, no further calibration seed or
+threshold change was attempted, neither calibration nor a final/evidential visual runner loaded
+the official MNIST test partition, and no official-test visual sequence evaluation was run. The
+exact-link synthetic claim is evaluated; the learned-link claim remains unresolved. Earlier
+non-evidential debug exposure to transformed official-test examples remains disclosed below.
 
 This document fixes the main claims, comparisons, splits, and endpoints before evidential metrics
 are opened. Pilot runs may be used to debug code and choose training hyperparameters, but their
@@ -35,6 +44,14 @@ visual symmetry, its explicit two-endpoint frame-change law, and a controlled er
 4. **Parallelism claim.** The scan has logarithmic dependency depth. The reference Hillis-Steele
    implementation has `O(T log T)` work and may be slower than serial recurrence at pilot sizes;
    no wall-clock speedup is claimed without measurement.
+
+The final evidence supports Claim 2 conditional on exact input links: at the primary joint
+odd-ordering plus velocity-extrapolation endpoint (length 24), Lie-Scan obtained
+`2.8179478e-7 ± 7.3620e-9` landmark RMSE across three seeds, versus
+`0.1795756 ± 0.0053949` for BCH-2. Claim 3 was not evaluated because the measurement system
+failed calibration before any final/evidential official-test access. The algebraic part of Claims
+1 and 4 follows from the group operator; the release reports finite-precision and
+implementation-specific timing audits separately.
 
 ## Methods fixed before final runs
 
@@ -255,6 +272,16 @@ at the epoch limit. The last condition fails only when epoch 80 is reached, the 
 `no_go`, the visual study stops or is reframed without another seed or threshold change. A failed
 gate cannot be repaired by inspecting official-test results.
 
+**Recorded outcome.** Seed 904 trained for 47 epochs and selected epoch 41, so the amended training
+horizon resolved the seed-903 convergence-gate failure. It passed 21 of 22 gates. The only failed
+gate was translation position degradation: edge normalized MSE was `0.0111193601`, central
+normalized MSE was `0.0032920940`, and their ratio was `3.3775949762`, above the frozen maximum
+`2.0`. The edge estimate still beat the edge identity baseline (`0.4937744737`), but that did not
+waive the ratio gate. The decision was therefore `no_go`. No additional calibration seed or
+threshold change was attempted; neither calibration nor a final/evidential visual runner
+instantiated or read the official MNIST test partition, and no official-test visual sequence
+evaluation was run.
+
 Every non-smoke MNIST run must receive the completed calibration artifact explicitly before the
 dataset loader is called. The runner verifies its complete file inventory, all-gates `go` decision,
 seed and frozen runtime, recorded configuration and clean Git revision, and byte-identical relevant
@@ -293,3 +320,4 @@ the exact binding. Smoke runs may bypass the gate only by recording that bypass 
 | 2026-08-11 | Added a validation-selected visual learned-aggregator phase after each frozen pair encoder: 20,000/3,000 even-path train/validation sequences at lengths 6 and 12, the full six-candidate grid for GRU, independent-flow GRU, and learned pose composer, learned-link-only evaluation including adjacent swaps, and an all-seed decision rule against independent-flow GRU. Bound every non-smoke run to the hashed, all-gates-`go` seed-903 calibration and byte-compatible pair-training code. Also clarified that the task is oracle-initialized planar image-pose tracking with active links that left-multiply canvas/world poses and rotations about the canvas origin. | An adversarial pre-run baseline audit found that analytic-only visual comparisons could not test the stated hypothesis against independently learned flow channels, that the calibration gate was not enforced by the final runner, and that “visual odometry” overstated the rendered-object task. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Corrected two learned-baseline descriptions: the independent-flow model has disjoint recurrent states for rotation and 2-D log-translation, while the pose composer is a sequential multilayer perceptron that directly predicts the next pose rather than a residual around exact `SE(2)` composition. | An independent pre-run audit found that the previous protocol wording misstated the unchanged implementations; the manuscript and code already described both architectures correctly. | No calibration or final-seed MNIST run had started, and no result was changed or inspected. |
 | 2026-08-11 | After the seed-903 calibration returned `no_go`, increased only pair-encoder `max_epochs` from 40 to 80 and reserved fresh seed 904 for one final calibration. The identical MNIST train/validation split is reused, so seed 904 is a disjoint model, pair-sampling, and diagnostic RNG draw—not an independent dataset. All data, architecture, optimizer, learning rate, patience, loss, diagnostic sample sizes, and numerical gate thresholds remain unchanged; final-seed training will use the same longer horizon only if seed 904 passes every gate. If it fails, no further calibration seed or threshold will be tried. | Seed 903 passed 20 of 22 gates but selected epoch 40 while the last-five validation slope was still materially negative. Translation edge MSE was 0.01294 versus 0.00479 centrally (ratio 2.70, above the frozen 2.0 limit) while still beating the edge identity MSE 0.49027. The longer horizon tests the under-convergence explanation without relaxing or claiming to fix the failed position gate. Patience remains 6 because the largest seed-903 non-improvement streak was only two epochs and therefore did not bind. | The validation-derived seed-903 gate report, history, aggregate metrics, and raw primitive diagnostics were inspected, including a post-hoc bootstrap and direction-quadrant check of the edge ratio. The calibration loader recorded that it instantiated the official training partition only; no official-test image or final-seed model had been loaded. |
+| 2026-08-11 | Recorded the final seed-904 `no_go` and stopped the visual experiment without another seed or threshold change. | Seed 904 passed 21 of 22 gates. Its sole failure was translation edge-to-central position degradation: 0.0111194 edge MSE versus 0.00329209 central MSE, ratio 3.377594976 above the frozen 2.0 maximum. The longer horizon resolved the prior convergence failure but not the position-generalization failure. | Validation-only seed-904 history, diagnostics, and gate report were inspected. The calibration manifest records use of the official training partition only; neither calibration nor a final/evidential visual runner loaded the official test partition, and no official-test visual sequence metric was produced. Earlier non-evidential transformed-example exposure remains disclosed above. |

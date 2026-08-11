@@ -1,8 +1,12 @@
 # Reproducibility
 
-This repository separates algebraic guarantees, numerical audits, learned-model experiments, and
-figure generation. Exact statements concern the group law; image interpolation and learned motion
-estimation introduce additional error and must be evaluated separately.
+This release contains a complete exact-link synthetic study, numerical and rasterization audits,
+a scan benchmark, and two validation-only MNIST encoder calibrations. It does **not** contain an
+official-test MNIST sequence result: the final seed-904 calibration returned `no_go`, so the visual
+study stopped before its final/evidential runner loaded the official test split.
+
+Exact statements concern the group law. Learned motion estimation, floating-point arithmetic, and
+image interpolation introduce distinct errors and are reported separately.
 
 ## Reference environment
 
@@ -20,20 +24,7 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
-Record the Python and package versions used for an evidential run:
-
-```bash
-python --version
-python -m pip freeze > artifacts/environment-lock.txt
-```
-
-The generated run manifests additionally record platform, package, configuration, and Git revision
-metadata. `artifacts/environment-lock.txt` is a local provenance aid; only add it to a release when
-the environment is the one used for the reported results.
-
-## Validate the artifact
-
-The following commands require no downloaded dataset:
+Run the release checks:
 
 ```bash
 ruff check src tests scripts
@@ -41,13 +32,47 @@ python scripts/verify_references.py
 pytest -q
 ```
 
-The reference check verifies that the audited bibliography has at least 30 unique sources, that
-BibTeX and audit keys agree exactly, and that all recorded source links use HTTPS.
+The reference checker verifies that the bibliography has at least 30 unique entries, that BibTeX
+and audit keys agree exactly, and that the recorded source links use HTTPS. It does not perform live
+HTTP requests; the checked-in audit records document the separate source-by-source web review.
+
+## Definitive artifact locations
+
+| Component | Directory | Completion evidence |
+|---|---|---|
+| Synthetic study | `artifacts/runs/synthetic_final/` | `COMPLETE.json` hashes every table and checkpoint |
+| Seed-903 calibration | `artifacts/calibrations/mnist_encoder_seed903/` | `COMPLETE.json`; decision `no_go` |
+| Seed-904 calibration | `artifacts/calibrations/mnist_encoder_seed904/` | `COMPLETE.json`; decision `no_go` |
+| Algebra/raster audits | `artifacts/runs/algebra_audit_v3_final/` | `COMPLETE.json` |
+| Scan benchmark | `artifacts/runs/scan_benchmark_v2_final/` | `COMPLETE.json` |
+
+Every non-smoke run records its resolved configuration, package and platform metadata, Git
+revision, and wall-clock interval. The compute ledger retains successful, failed, and debugging
+intervals rather than reporting only successful runs.
+
+## Re-run the synthetic study
+
+The following reproduces the frozen three-seed experiment in a fresh directory:
+
+```bash
+python scripts/run_synthetic.py \
+  --output artifacts/runs/synthetic_reproduction \
+  --config configs/pilot.yaml \
+  --device auto
+```
+
+The reported run used MPS and took 2,588 seconds. It writes raw per-sequence results, adjacent-swap
+records, all learned-baseline selection histories, selected configurations, run-local checkpoints,
+and a last-written `COMPLETE.json` inventory. Do not write a reproduction over
+`artifacts/runs/synthetic_final/`; evidential directories are treated as immutable.
+
+The primary cell is `condition == "joint"` and `sequence_length == 24` in
+`per_sequence.csv.gz`. It combines unseen odd motion orderings with velocity extrapolation. The
+reported Lie-Scan result is `2.8179478e-7 ± 7.3620e-9` final landmark RMSE across seeds 11, 23,
+and 47. The serial exact-product reference is `2.5487605e-7 ± 5.0913e-10`; BCH-2 is
+`0.1795756 ± 0.0053949`. These are mean ± across-seed standard deviation, not standard error.
 
 ## Re-run algebraic and rasterization audits
-
-Each command writes to a fresh directory and records its interval in
-`artifacts/compute_ledger.csv`:
 
 ```bash
 python scripts/run_audits.py \
@@ -58,9 +83,9 @@ python scripts/run_audits.py \
   --length 1024
 ```
 
-The output contains separate JSON files for floating-point scan agreement, dynamic-frame
-covariance, order sensitivity, and rasterized image composition. A nonzero rasterization residual
-does not contradict the exact continuous group identity.
+The output separates floating-point scan agreement, dynamic-frame covariance, order sensitivity,
+and rasterized image composition. A nonzero rasterization residual does not contradict the exact
+continuous group identity.
 
 ## Re-run scan timing measurements
 
@@ -79,19 +104,48 @@ python scripts/run_benchmark.py \
 ```
 
 Timing results are hardware- and implementation-dependent. The included Hillis--Steele scan has
-logarithmic dependency depth and `O(T log T)` work; it is not a claim of wall-clock superiority to
-a fused serial kernel.
+logarithmic dependency depth and `O(T log T)` work; its measured advantage over the Python-level
+serial reference is not a claim of superiority to every serial or fused implementation.
 
-## Data and learned experiments
+## Reproduce the validation-only MNIST calibration
 
-MNIST is downloaded at reproduction time and is not redistributed. Follow the frozen splits,
-seeds, metrics, and selection rules in `configs/pilot.yaml` and `docs/research_plan.md`. Model
-selection must use validation data only; the test partitions are for final reporting. Retain all
-seed-level measurements and the compute ledger, including unsuccessful runs.
+MNIST is downloaded at reproduction time and is not redistributed. This command repeats the
+amended one-shot seed-904 development calibration in a fresh directory:
 
-For an exact comparison, use the Git commit recorded in each run's `environment.json`. If that
-field is null, the run predates the repository's first commit and should be regenerated for a
-release artifact.
+```bash
+python scripts/calibrate_vision_encoder.py \
+  --output artifacts/calibrations/mnist_encoder_seed904_reproduction \
+  --config configs/pilot.yaml \
+  --data-root data \
+  --seed 904 \
+  --device auto \
+  --diagnostic-pairs-per-primitive 2048 \
+  --download
+```
+
+The calibration path instantiates the official MNIST training partition only and deterministically
+splits it into 50,000 training and 10,000 validation images. In the reported artifact, seed 904
+trained for 47 epochs and selected epoch 41. It passed 21 of 22 gates. The sole failed gate was
+`translation_edge_position_degradation`: edge normalized MSE `0.0111193601`, central normalized MSE
+`0.0032920940`, ratio `3.3775949762`, with a frozen maximum of `2.0`.
+
+That `no_go` decision is part of the result. The protocol forbids another calibration seed,
+threshold adjustment, or inspection of official-test sequence metrics. Accordingly,
+`scripts/run_vision.py` is not a reproduction step for this release, and no official-test visual
+sequence evaluation should be inferred from the presence of implementation and smoke-test code.
+Earlier non-evidential development work had exposed transformed official-test examples, as the
+frozen plan discloses; those examples produced no final-seed or official-test endpoint result.
+
+## Provenance and compute
+
+For exact comparison, use the Git commit recorded in each artifact's `environment.json`, because
+later protocol amendments can leave unrelated final artifacts valid. The definitive synthetic run
+is bound to revision `e219a835297972b91a913e389b6da0d15b693e35`; the final seed-904 calibration is
+bound to revision `bc59fc8117c950a9c6e3222c994d1397535709ba`.
+
+`artifacts/compute_ledger.csv` records 5,548.79 seconds (1.54 hours) of MPS-assigned wall time in
+total, including failed runs, smoke tests, and both calibrations. This is well below the stated
+one-device-day budget.
 
 ## Expected sources of variation
 
@@ -100,5 +154,6 @@ release artifact.
 - Accelerator startup and synchronization affect short timing measurements.
 - Dependency upgrades within the permitted version ranges can change numerical results.
 
-Consequently, reproduce qualitative comparisons and uncertainty intervals rather than expecting
-bitwise-identical learned-model metrics across hardware.
+Reproductions should therefore target the qualitative comparisons and reported uncertainty, not
+bitwise-identical learned-model metrics across hardware. Immutable manifests and raw seed-level
+records remain the authoritative evidence.
