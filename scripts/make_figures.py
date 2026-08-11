@@ -593,9 +593,9 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure.text(
         0.5,
         0.004,
-        "All validated compatible lengths and nonduplicate methods are shown. Lines are "
-        "equal-seed means; bands show ±1 SD across seed means.\n"
-        "The serial implementation is omitted because it duplicates Lie-Scan algebraically.",
+        "All compatible lengths and nonduplicate methods are shown.\n"
+        "Lines are equal-seed means; bands show ±1 SD across seed means.\n"
+        "Serial is omitted because it duplicates Lie-Scan algebraically.",
         ha="center",
         va="bottom",
         fontsize=8.0,
@@ -737,8 +737,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     gate_axis.text(
         0.02,
         0.09,
-        "Only a gate-bypassing smoke endpoint exists;\n"
-        "full-scale/evidential evaluation stopped.",
+        "A gate-bypassing smoke exists, but is not evidence.\n"
+        "Full-scale/evidential evaluation stopped.",
         transform=gate_axis.transAxes,
         fontsize=7.2,
         weight="bold",
