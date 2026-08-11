@@ -43,11 +43,11 @@ from lie_scan.vision_experiment import (
 
 PERMUTATION_CONDITIONS = (
     ("in_support", "even", "mnist_train"),
-    ("order_ood", "odd", "mnist_train"),
-    ("velocity_interpolation", "even", "mnist_interpolation"),
-    ("joint_interpolation", "odd", "mnist_interpolation"),
-    ("velocity_extrapolation", "even", "mnist_extrapolation"),
-    ("joint_ood", "odd", "mnist_extrapolation"),
+    ("odd_order_path", "odd", "mnist_train"),
+    ("interior_magnitude", "even", "mnist_interpolation"),
+    ("odd_interior_path", "odd", "mnist_interpolation"),
+    ("magnitude_extrapolation", "even", "mnist_extrapolation"),
+    ("odd_magnitude_extrapolation", "odd", "mnist_extrapolation"),
 )
 CONTROL_CONDITIONS = (
     ("commutator", "commutator", "mnist_train"),
@@ -325,7 +325,7 @@ def main() -> None:
     )
 
     primary = all_records.loc[
-        (all_records["evaluation_condition"] == "joint_ood")
+        (all_records["evaluation_condition"] == "odd_magnitude_extrapolation")
         & (all_records["sequence_length"] == 24)
         & (all_records["link_tier"] == "learned_link")
     ]

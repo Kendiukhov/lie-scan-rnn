@@ -134,7 +134,7 @@ def main() -> None:
         ),
         "vision_learned_link": primary_effects(
             vision.loc[
-                (vision["evaluation_condition"] == "joint_ood")
+                (vision["evaluation_condition"] == "odd_magnitude_extrapolation")
                 & (vision["sequence_length"] == 24)
                 & (vision["link_tier"] == "learned_link")
             ],
@@ -147,7 +147,7 @@ def main() -> None:
         ),
         "vision_oracle_link": primary_effects(
             vision.loc[
-                (vision["evaluation_condition"] == "joint_ood")
+                (vision["evaluation_condition"] == "odd_magnitude_extrapolation")
                 & (vision["sequence_length"] == 24)
                 & (vision["link_tier"] == "oracle_link")
             ],

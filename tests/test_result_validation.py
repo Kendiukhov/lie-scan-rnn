@@ -34,7 +34,7 @@ def test_encoder_covariance_validation_is_paired_and_oracle_exact() -> None:
     for condition_index, (condition, program, velocity, length) in enumerate(
         (
             ("in_support", "even", "mnist_train", 12),
-            ("joint_ood", "odd", "mnist_extrapolation", 24),
+            ("odd_magnitude_extrapolation", "odd", "mnist_extrapolation", 24),
         )
     ):
         for tier in ("oracle_link", "learned_link"):
@@ -71,7 +71,7 @@ def test_encoder_covariance_validation_is_paired_and_oracle_exact() -> None:
             "sequence_length": 12,
         },
         {
-            "name": "joint_ood",
+            "name": "odd_magnitude_extrapolation",
             "program": "odd",
             "velocity_regime": "mnist_extrapolation",
             "sequence_length": 24,

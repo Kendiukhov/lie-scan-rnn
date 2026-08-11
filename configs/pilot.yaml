@@ -50,7 +50,7 @@ mnist:
         program: even
         velocity_regime: mnist_train
         sequence_length: 12
-      - name: joint_ood
+      - name: odd_magnitude_extrapolation
         program: odd
         velocity_regime: mnist_extrapolation
         sequence_length: 24
