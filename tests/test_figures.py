@@ -93,9 +93,7 @@ def test_encoder_covariance_figure_contains_three_separate_panels() -> None:
                         "raster_final_relative_residual": 0.12,
                     }
                 )
-    figure = figures.encoder_covariance_figure(
-        {"encoder_covariance": pd.DataFrame(rows)}
-    )
+    figure = figures.encoder_covariance_figure({"encoder_covariance": pd.DataFrame(rows)})
 
     try:
         assert len(figure.axes) == 3
@@ -124,9 +122,7 @@ def test_vision_supplement_accepts_tier_specific_method_sets() -> None:
                         "final_landmark_rmse_seed_std": 0.001,
                     }
                 )
-    figure = figures.vision_all_conditions_figure(
-        {"vision_summary": pd.DataFrame(rows)}
-    )
+    figure = figures.vision_all_conditions_figure({"vision_summary": pd.DataFrame(rows)})
 
     try:
         assert len(figure.axes) == 9

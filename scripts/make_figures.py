@@ -410,9 +410,7 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
     annotate_note(axes[0, 1], length_note)
 
     adjacent_extrapolation = filter_rows(adjacent, velocity_regime="extrapolation")
-    selected_adjacent, adjacent_note = select_requested_length(
-        adjacent_extrapolation, requested=24
-    )
+    selected_adjacent, adjacent_note = select_requested_length(adjacent_extrapolation, requested=24)
     plot_adjacent_recovery(
         axes[1, 0],
         selected_adjacent,
@@ -420,9 +418,11 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
     )
     annotate_note(axes[1, 0], adjacent_note)
 
-    controls = summary.loc[
-        summary.get("condition", pd.Series(dtype=str)).isin(CONTROL_STYLE)
-    ] if not summary.empty else summary
+    controls = (
+        summary.loc[summary.get("condition", pd.Series(dtype=str)).isin(CONTROL_STYLE)]
+        if not summary.empty
+        else summary
+    )
     selected_controls, control_note = select_requested_length(controls, requested=24)
     plot_commuting_controls(
         axes[1, 1],
@@ -456,9 +456,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure, axes = plt.subplots(4, 2, figsize=(12.5, 12.2), sharex=True, sharey=True)
     lengths = sorted(int(value) for value in summary["sequence_length"].unique())
     plotted = summary.loc[summary["method"].isin(methods)]
-    upper = plotted["final_landmark_rmse_mean"] + plotted[
-        "final_landmark_rmse_seed_std"
-    ]
+    upper = plotted["final_landmark_rmse_mean"] + plotted["final_landmark_rmse_seed_std"]
 
     for axis, condition in zip(axes.flat, SYNTHETIC_CONDITIONS, strict=True):
         condition_rows = summary.loc[summary["condition"] == condition]
@@ -604,16 +602,13 @@ def vision_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     )
     require_exact_values(summary, "link_tier", VISION_LINK_TIERS, "vision link tiers")
     methods_by_tier = {
-        tier: methods_in(summary.loc[summary["link_tier"] == tier])
-        for tier in VISION_LINK_TIERS
+        tier: methods_in(summary.loc[summary["link_tier"] == tier]) for tier in VISION_LINK_TIERS
     }
     methods = ordered_methods(summary["method"])
     figure, axes = plt.subplots(3, 3, figsize=(13.2, 10.0), sharex=True, sharey=True)
     lengths = sorted(int(value) for value in summary["sequence_length"].unique())
     plotted = summary.loc[summary["method"].isin(methods)]
-    upper = plotted["final_landmark_rmse_mean"] + plotted[
-        "final_landmark_rmse_seed_std"
-    ]
+    upper = plotted["final_landmark_rmse_mean"] + plotted["final_landmark_rmse_seed_std"]
 
     for axis, condition in zip(axes.flat, VISION_CONDITIONS, strict=True):
         condition_rows = summary.loc[summary["evaluation_condition"] == condition]
@@ -621,8 +616,7 @@ def vision_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
             for method in methods_by_tier[tier]:
                 _label, color, marker, _method_linestyle = style_for(method)
                 rows = condition_rows.loc[
-                    (condition_rows["method"] == method)
-                    & (condition_rows["link_tier"] == tier)
+                    (condition_rows["method"] == method) & (condition_rows["link_tier"] == tier)
                 ].sort_values("sequence_length")
                 if rows.empty:
                     raise ValueError(
@@ -1007,8 +1001,7 @@ def validate_link_diagnostics(records: pd.DataFrame) -> None:
     missing_primitives = {"rotation", "translation"} - primitives
     if missing_primitives:
         raise ValueError(
-            "link diagnostics are missing required primitive rows: "
-            f"{sorted(missing_primitives)}"
+            f"link diagnostics are missing required primitive rows: {sorted(missing_primitives)}"
         )
     select_diagnostic_regimes(records)
 
@@ -1052,9 +1045,7 @@ def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
             "link diagnostics must contain training and extrapolation regimes; "
             f"found {sorted(raw_values)} in {regime_column!r}"
         )
-    selected = records.loc[
-        records[regime_column].isin((train_value, extrapolation_value))
-    ].copy()
+    selected = records.loc[records[regime_column].isin((train_value, extrapolation_value))].copy()
     selected["_plot_regime"] = selected[regime_column].map(
         {train_value: "train", extrapolation_value: "extrapolation"}
     )
@@ -1181,20 +1172,14 @@ def binned_seed_summary(
     )
     if len(edges) < 3:
         raise ValueError(f"{x_column} requires at least three distinct pooled bin edges")
-    working["bin_index"] = pd.cut(
-        working[x_column], bins=edges, include_lowest=True, labels=False
-    )
+    working["bin_index"] = pd.cut(working[x_column], bins=edges, include_lowest=True, labels=False)
     working["scaled_metric"] = working[metric_column] * metric_scale
     seed_means = (
-        working.groupby(["_plot_regime", "seed", "bin_index"], observed=True)[
-            "scaled_metric"
-        ]
+        working.groupby(["_plot_regime", "seed", "bin_index"], observed=True)["scaled_metric"]
         .mean()
         .reset_index()
     )
-    grouped = seed_means.groupby(["_plot_regime", "bin_index"], observed=True)[
-        "scaled_metric"
-    ]
+    grouped = seed_means.groupby(["_plot_regime", "bin_index"], observed=True)["scaled_metric"]
     summary = grouped.agg(metric_mean="mean", metric_seed_std="std", seed_count="count")
     summary = summary.reset_index()
     centers = (edges[:-1] + edges[1:]) / 2.0
@@ -1208,9 +1193,7 @@ def plot_digit_encoder_metric(axis: Axes, records: pd.DataFrame) -> None:
 
     working = records[["seed", "_plot_regime", "digit_label", "link_landmark_rmse"]].copy()
     working["digit_label"] = pd.to_numeric(working["digit_label"], errors="coerce")
-    working["link_landmark_rmse"] = pd.to_numeric(
-        working["link_landmark_rmse"], errors="coerce"
-    )
+    working["link_landmark_rmse"] = pd.to_numeric(working["link_landmark_rmse"], errors="coerce")
     working = working.replace([np.inf, -np.inf], np.nan).dropna()
     if working.empty:
         raise ValueError("per-digit encoder diagnostic has no finite rows")
@@ -1222,9 +1205,7 @@ def plot_digit_encoder_metric(axis: Axes, records: pd.DataFrame) -> None:
         .reset_index()
     )
     summary = (
-        seed_means.groupby(["_plot_regime", "digit_label"], observed=True)[
-            "link_landmark_rmse"
-        ]
+        seed_means.groupby(["_plot_regime", "digit_label"], observed=True)["link_landmark_rmse"]
         .agg(metric_mean="mean", metric_seed_std="std", seed_count="count")
         .reset_index()
     )
@@ -1339,9 +1320,9 @@ def plot_seed_comparison(axis: Axes, records: pd.DataFrame, title: str, ylabel: 
     )
     methods = ordered_methods(seed_means["method"])
     for index, method in enumerate(methods):
-        values = seed_means.loc[
-            seed_means["method"] == method, "final_landmark_rmse"
-        ].to_numpy(dtype=float)
+        values = seed_means.loc[seed_means["method"] == method, "final_landmark_rmse"].to_numpy(
+            dtype=float
+        )
         _, color, marker, _ = style_for(method)
         offsets = np.linspace(-0.12, 0.12, len(values)) if len(values) > 1 else np.zeros(1)
         axis.scatter(
@@ -1384,9 +1365,7 @@ def plot_adjacent_recovery(axis: Axes, records: pd.DataFrame, title: str) -> Non
     selected = records.drop_duplicates("method").set_index("method")
     x_values = np.arange(len(methods), dtype=float)
     target = np.array([selected.loc[m, "target_pair_gap_mean"] for m in methods], dtype=float)
-    predicted = np.array(
-        [selected.loc[m, "predicted_pair_gap_mean"] for m in methods], dtype=float
-    )
+    predicted = np.array([selected.loc[m, "predicted_pair_gap_mean"] for m in methods], dtype=float)
     axis.scatter(
         x_values - 0.10,
         target,
@@ -1434,9 +1413,7 @@ def plot_commuting_controls(
     for condition, (label, color, marker) in styles.items():
         condition_rows = records.loc[records[condition_column] == condition].set_index("method")
         available = [
-            (i, method)
-            for i, method in enumerate(methods)
-            if method in condition_rows.index
+            (i, method) for i, method in enumerate(methods) if method in condition_rows.index
         ]
         if not available:
             continue
@@ -1485,8 +1462,7 @@ def plot_link_tiers(axis: Axes, records: pd.DataFrame, title: str) -> None:
             )
         if set(tier_styles).issubset(method_rows.index):
             values = [
-                float(method_rows.loc[tier, "final_landmark_rmse_mean"])
-                for tier in tier_styles
+                float(method_rows.loc[tier, "final_landmark_rmse_mean"]) for tier in tier_styles
             ]
             axis.plot([index - 0.11, index + 0.11], values, color="#BBBBBB", linewidth=0.8)
     axis.set_xticks(range(len(methods)), [style_for(method)[0] for method in methods], rotation=28)
@@ -1630,8 +1606,7 @@ def plot_speedup(axis: Axes, timing: pd.DataFrame) -> None:
     axis.text(
         0.02,
         0.98,
-        "Scan depth $O(\\log T)$; serial depth $O(T)$\n"
-        "Hillis--Steele work $O(T\\log T)$",
+        "Scan depth $O(\\log T)$; serial depth $O(T)$\nHillis--Steele work $O(T\\log T)$",
         transform=axis.transAxes,
         ha="left",
         va="top",
@@ -1721,9 +1696,7 @@ def plot_audit_panel(
     )
 
 
-def append_measurement(
-    lines: list[str], label: str, values: dict[str, Any], key: str
-) -> None:
+def append_measurement(lines: list[str], label: str, values: dict[str, Any], key: str) -> None:
     """Append a measured value only when that key is present in the artifact."""
 
     if key not in values:
@@ -1755,9 +1728,7 @@ def seed_balanced_metric_summary(
     if missing:
         raise ValueError(f"seed-balanced summary is missing columns: {sorted(missing)}")
     seed_means = (
-        records.groupby([*group_columns, "seed"], observed=True)[metric]
-        .mean()
-        .reset_index()
+        records.groupby([*group_columns, "seed"], observed=True)[metric].mean().reset_index()
     )
     return (
         seed_means.groupby(list(group_columns), observed=True)[metric]
@@ -1874,9 +1845,7 @@ def method_legend_handles(methods: list[str]) -> list[Line2D]:
     handles = []
     for method in methods:
         label, color, marker, linestyle = style_for(method)
-        handles.append(
-            Line2D([], [], label=label, color=color, marker=marker, linestyle=linestyle)
-        )
+        handles.append(Line2D([], [], label=label, color=color, marker=marker, linestyle=linestyle))
     return handles
 
 
