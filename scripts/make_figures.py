@@ -923,7 +923,9 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     primitive_axis.set_yscale("log")
     primitive_axis.set_ylabel("Normalized main MSE")
     primitive_axis.set_title("Encoder vs identity")
-    primitive_axis.legend(loc="best")
+    # Leave explicit headroom so the horizontal legend does not obscure the tall identity bars.
+    primitive_axis.set_ylim(top=2.0)
+    primitive_axis.legend(loc="upper center", ncol=2)
 
     for label, axis in zip("abcde", figure.axes, strict=True):
         axis.text(
