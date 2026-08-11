@@ -671,7 +671,7 @@ def synthetic_adjacent_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         axis.set_yscale("log")
         axis.set_xticks(lengths, [str(length) for length in lengths])
         axis.set_xlabel("Sequence length $T$")
-    axes[0].set_ylabel(r"Absolute gap-magnitude error $|\hat g-g|$ (pose units)")
+    axes[0].set_ylabel(r"Absolute gap-magnitude error $|\hat d-d|$ (pose units)")
     add_panel_labels(axes)
     figure.legend(
         handles=method_legend_handles(methods),
@@ -682,8 +682,8 @@ def synthetic_adjacent_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure.text(
         0.5,
         0.008,
-        "Absolute error in recovered endpoint landmark-displacement magnitude, |ĝ − g|; paired "
-        "sequences\n"
+        "Absolute error in recovered endpoint landmark-displacement magnitude, "
+        "$|\\hat d-d|$; paired sequences\n"
         "differ by one adjacent swap per six-step word. "
         "All non-serial methods and lengths are shown; factorized and Lie-additive curves "
         "overlap visually.",
