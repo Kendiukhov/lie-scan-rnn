@@ -102,8 +102,10 @@ after which joint equivariance of `Phi` applies.
 
 This statement is conditional on correct or covariant links. A learned image-pair estimator is not
 automatically covariant, and an untextured or symmetric image may not identify a unique link. The
-completed sequence experiment therefore reports supplied links only. The planned learned-link tier
-was not run because its encoder failed the prespecified position-robustness calibration gate.
+completed sequence experiment therefore reports supplied links only. The planned full-scale,
+evidential learned-link tier was not run with a gate-approved encoder because its encoder failed the
+prespecified position-robustness calibration gate. A retained gate-bypassing smoke run is disclosed
+as non-evidential plumbing output.
 
 ## A scan-parallel recurrent layer
 
@@ -176,12 +178,12 @@ errors are reported separately.
 
 FERNN lifts a hidden field over a finite bank of constant one-parameter generators and shifts the
 flow index. Its exact construction concerns a fixed flow; its experiments also include a random
-mid-sequence velocity switch and channel mixing on bouncing MNIST. The paper mentions BCH for a
-nonabelian generator-index convolution, but does not give the arbitrary per-step two-endpoint link
-law used here. Lie-Scan instead represents each temporal edge directly in the group, preserving its
-order and avoiding activation growth with flow-bank size. The tradeoff is explicit: it needs a
-supplied or estimated transition, whereas FERNN can process an unknown constant velocity through
-its bank without motion labels.
+mid-sequence velocity switch on Moving KTH and channel mixing on bouncing Translating MNIST. The
+paper mentions BCH for a nonabelian generator-index convolution, but does not give the arbitrary
+per-step two-endpoint link law used here. Lie-Scan instead represents each temporal edge directly in
+the group, preserving its order and avoiding activation growth with flow-bank size. The tradeoff is
+explicit: it needs a supplied or estimated transition, whereas FERNN can process an unknown
+constant velocity through its bank without motion labels.
 
 Group-valued and semidirect scans also appear in MapFormer, Poisson-algebraic scans, and 2026
 Koopman/Euler-Poincare dynamics models. This project does not claim to invent group composition or

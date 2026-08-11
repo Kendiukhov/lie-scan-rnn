@@ -728,20 +728,19 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     )
     gate_axis.text(
         0.02,
-        0.26,
+        0.28,
         "Official test not loaded by the reported\n"
-        "calibration or a final/evidential visual runner.",
+        "calibration/final runner.",
         transform=gate_axis.transAxes,
-        fontsize=7.2,
+        fontsize=7.0,
     )
     gate_axis.text(
         0.02,
-        0.09,
-        "A gate-bypassing smoke:\n"
-        "not evidence.\n"
-        "Full-scale evaluation stopped.",
+        0.06,
+        "A gate-bypassing smoke loaded test data;\n"
+        "not evidence. Full-scale run stopped.",
         transform=gate_axis.transAxes,
-        fontsize=7.2,
+        fontsize=7.0,
         weight="bold",
     )
 
