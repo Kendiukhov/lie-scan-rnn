@@ -1,0 +1,29 @@
+{
+  "dataset": "torchvision.datasets.MNIST",
+  "official_partitions_instantiated": [
+    "train"
+  ],
+  "split_seed": 0,
+  "train_base_indices_sha256": "108ab2f0084729f0519736f016d8aa6bb82f46fb83b2e86e5ab6424c5df32cf6",
+  "train_examples": 50000,
+  "train_images_dtype": "torch.float32",
+  "train_images_sha256": "bb67fa15200b3f677e77f70e1a9efbca5fdba9843990fbfc96d5394910792096",
+  "train_images_shape": [
+    50000,
+    1,
+    28,
+    28
+  ],
+  "train_labels_sha256": "c27a8910ece1a6cccd132b0c06e1a4b6953fa3d1c8182681a8ecd12a605ed761",
+  "validation_base_indices_sha256": "c8d5874163a4a0dea393a9c34b56742abb554d053c31d7d0935ae2dd7971146f",
+  "validation_examples": 10000,
+  "validation_images_dtype": "torch.float32",
+  "validation_images_sha256": "acfd78af78f6b3b098d704eb81dacce3cb693323eb33a82b3592cebd348737fc",
+  "validation_images_shape": [
+    10000,
+    1,
+    28,
+    28
+  ],
+  "validation_labels_sha256": "8cde9eb0d7002744e27e416a947174d0014b5696afe64463ab2011e9e4b3a974"
+}

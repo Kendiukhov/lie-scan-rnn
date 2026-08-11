@@ -1,0 +1,51 @@
+{
+  "files": [
+    {
+      "bytes": 2053,
+      "path": "calibration_metrics.json",
+      "sha256": "93de33dc605cb5ead3518a7bc898b998bdd49eaf92c15296b27737e39406e448"
+    },
+    {
+      "bytes": 427285,
+      "path": "checkpoints/seed-903_encoder.pt",
+      "sha256": "f1f3bb10f05666cb0b0ae496233d4e8b8b01e7ea18872a4d5bdc727f06f84861"
+    },
+    {
+      "bytes": 986,
+      "path": "dataset_manifest.json",
+      "sha256": "efc4d81b724690a83c283bfa251256b338200584ff6c51e55713f301eb68a7ae"
+    },
+    {
+      "bytes": 3513,
+      "path": "encoder_history.csv",
+      "sha256": "dad7c3a53b98c2a91ad37266a881a67e45ead3d5e1db77f58c6c8f64f26a11d4"
+    },
+    {
+      "bytes": 1083,
+      "path": "environment.json",
+      "sha256": "41fcc909cb4e81c8eb5ae2b4bc4501c98b9d7220f71dea0648fc251a1f1b9a3e"
+    },
+    {
+      "bytes": 3484,
+      "path": "gate_report.json",
+      "sha256": "3f397671395f5dff4330fb70cd6dfc8ff2e98e973d6de161ac7914695e7f2bcd"
+    },
+    {
+      "bytes": 375611,
+      "path": "mnist_split_indices.csv.gz",
+      "sha256": "27b579ef1a4bdbbe0a095ed83fb42e37ff96795a6b287cb6c1844cb7eb0013a5"
+    },
+    {
+      "bytes": 324574,
+      "path": "primitive_diagnostics.csv.gz",
+      "sha256": "d799f3f9804118c5d035daa10e22db9135fff5830676d66aaaa062245f3f154e"
+    },
+    {
+      "bytes": 5708,
+      "path": "resolved_config.json",
+      "sha256": "82f95ec5a94f171bd05d206a7405f62d5e09d6b27e07d1e430fc596cab31b9a6"
+    }
+  ],
+  "gate_decision": "no_go",
+  "status": "complete"
+}

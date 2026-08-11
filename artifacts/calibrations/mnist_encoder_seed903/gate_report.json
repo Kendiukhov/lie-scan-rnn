@@ -1,0 +1,122 @@
+{
+  "decision": "no_go",
+  "gates": {
+    "checkpoint_matches_history": {
+      "criterion": "reported best epoch and loss equal the history minimum",
+      "passed": true,
+      "value": true
+    },
+    "finite_values": {
+      "criterion": "all history and diagnostic numeric values are finite",
+      "passed": true,
+      "value": true
+    },
+    "identity_loss_scale_balance": {
+      "criterion": "0.8 <= ratio <= 1.25",
+      "passed": true,
+      "value": 0.9594711205355579
+    },
+    "output_saturation": {
+      "criterion": "fraction <= 0.001",
+      "passed": true,
+      "value": 0.0
+    },
+    "rotation_central_position_support": {
+      "criterion": "count >= 200 for rotation",
+      "passed": true,
+      "value": 329
+    },
+    "rotation_direction": {
+      "criterion": "accuracy >= 0.75",
+      "passed": true,
+      "value": 1.0
+    },
+    "rotation_edge_position_beats_identity": {
+      "criterion": "rotation edge learned main MSE < edge identity main MSE",
+      "passed": true,
+      "value": {
+        "identity": 0.4824315011501312,
+        "learned": 0.003748794086277485
+      }
+    },
+    "rotation_edge_position_degradation": {
+      "criterion": "rotation edge/central ratio <= 2.0",
+      "passed": true,
+      "value": 0.6457542314264545
+    },
+    "rotation_edge_position_support": {
+      "criterion": "count >= 200 for rotation",
+      "passed": true,
+      "value": 421
+    },
+    "rotation_pair_translation_cross_talk": {
+      "criterion": "normalized MSE <= 0.1",
+      "passed": true,
+      "value": 0.004023144021630287
+    },
+    "rotation_primitive_learning": {
+      "criterion": "ratio <= 0.75",
+      "passed": true,
+      "value": 0.00859379072671983
+    },
+    "training_not_still_improving_at_limit": {
+      "criterion": "false under the prespecified final-three-epoch and last-five-slope rule",
+      "passed": false,
+      "value": true
+    },
+    "translation_central_position_support": {
+      "criterion": "count >= 200 for translation",
+      "passed": true,
+      "value": 312
+    },
+    "translation_direction": {
+      "criterion": "mean cosine >= 0.5",
+      "passed": true,
+      "value": 0.9961453676223755
+    },
+    "translation_edge_position_beats_identity": {
+      "criterion": "translation edge learned main MSE < edge identity main MSE",
+      "passed": true,
+      "value": {
+        "identity": 0.4902742803096771,
+        "learned": 0.012936057522892952
+      }
+    },
+    "translation_edge_position_degradation": {
+      "criterion": "translation edge/central ratio <= 2.0",
+      "passed": false,
+      "value": 2.699959724102326
+    },
+    "translation_edge_position_support": {
+      "criterion": "count >= 200 for translation",
+      "passed": true,
+      "value": 435
+    },
+    "translation_pair_rotation_cross_talk": {
+      "criterion": "normalized MSE <= 0.1",
+      "passed": true,
+      "value": 0.0033043972216546535
+    },
+    "translation_primitive_learning": {
+      "criterion": "ratio <= 0.75",
+      "passed": true,
+      "value": 0.016010517473110275
+    },
+    "validation_train_ratio": {
+      "criterion": "ratio <= 2.0",
+      "passed": true,
+      "value": 0.9267980138151378
+    },
+    "visibility_first_percentile": {
+      "criterion": "first percentile >= 0.98",
+      "passed": true,
+      "value": 0.9947617679834366
+    },
+    "visibility_minimum": {
+      "criterion": "minimum >= 0.9",
+      "passed": true,
+      "value": 0.9790013432502747
+    }
+  },
+  "passed": false
+}

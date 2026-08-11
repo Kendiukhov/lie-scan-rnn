@@ -1,0 +1,36 @@
+{
+  "command": [
+    "scripts/calibrate_vision_encoder.py",
+    "--config",
+    "configs/pilot.yaml",
+    "--data-root",
+    "../projectively-consistent-flow-np/data",
+    "--seed",
+    "903",
+    "--device",
+    "mps",
+    "--diagnostic-pairs-per-primitive",
+    "2048",
+    "--output",
+    "artifacts/calibrations/mnist_encoder_seed903"
+  ],
+  "config_path": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/configs/pilot.yaml",
+  "config_sha256": "3b84032b10a0f899ed7e4c1d4fd2c867929172b38042913580cfbe487011d21c",
+  "created_at_utc": "2026-08-11T19:15:17.705270+00:00",
+  "git_revision": "06a07f45e551e1b311a9308fd433e19789263a8e",
+  "git_status_porcelain": "",
+  "machine": "arm64",
+  "packages": {
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "pandas": "2.3.3",
+    "pyyaml": "6.0.3",
+    "scipy": "1.18.0",
+    "torch": "2.13.0",
+    "torchvision": "0.28.0"
+  },
+  "platform": "macOS-26.3-arm64-arm-64bit",
+  "python": "3.12.9 (main, Feb  4 2025, 14:38:38) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "torch_cuda_available": false,
+  "torch_mps_available": true
+}
