@@ -215,6 +215,34 @@ ANALYSIS_NO_GO_REQUIRED_FILES = (
     "calibration_summary.json",
 )
 CALIBRATION_NO_GO_FAILED_GATES = ("translation_edge_position_degradation",)
+NO_GO_OFFICIAL_TEST_SCOPE = "reported_calibration_and_final_evidential_visual_runner"
+NO_GO_VISUAL_SEQUENCE_EVALUATION = "not_run_by_prespecified_stopping_rule"
+NO_GO_INFERENCE_NOTE = (
+    "The false official-test-loading and not-run sequence-evaluation fields apply only "
+    "to the reported development calibration and final evidential visual runner. The "
+    "retained gate-bypassing smoke at artifacts/runs/vision_checkpoint_smoke_v2 did load "
+    "official-test data, but it is non-evidential, excluded from this analysis, and "
+    "contributes no metrics."
+)
+
+
+def no_go_visual_evidence_provenance() -> dict[str, Any]:
+    """Return the explicit scope boundary for the stopped visual pilot."""
+
+    return {
+        "reported_evidence": {
+            "scope": NO_GO_OFFICIAL_TEST_SCOPE,
+            "official_test_loaded": False,
+            "visual_sequence_evaluation": NO_GO_VISUAL_SEQUENCE_EVALUATION,
+        },
+        "excluded_retained_smoke": {
+            "relative_path": "artifacts/runs/vision_checkpoint_smoke_v2",
+            "included_in_analysis": False,
+            "official_test_loaded": True,
+            "evidential_status": "non_evidential",
+            "protocol_status": "gate_bypassing_smoke",
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -392,8 +420,9 @@ def validate_no_go_inputs(
         "config_sha256": sha256_file(supplied_config_path),
         "config_compatibility": config_compatibility,
         "official_test_loaded": False,
-        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
-        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "official_test_scope": NO_GO_OFFICIAL_TEST_SCOPE,
+        "visual_sequence_evaluation": NO_GO_VISUAL_SEQUENCE_EVALUATION,
+        "visual_evidence_provenance": no_go_visual_evidence_provenance(),
         "synthetic_input": {
             "root": str(synthetic_path),
             "complete_sha256": synthetic_provenance.complete_sha256,
@@ -460,20 +489,26 @@ def validate_no_go_analysis_inputs(
     if (
         complete.get("analysis_mode") != "calibration_no_go"
         or complete.get("official_test_loaded") is not False
+        or complete.get("official_test_scope") != NO_GO_OFFICIAL_TEST_SCOPE
+        or complete.get("visual_sequence_evaluation") != NO_GO_VISUAL_SEQUENCE_EVALUATION
     ):
         raise ValueError("analysis completion sentinel does not record the no-go stop")
+    if complete.get("visual_evidence_provenance") != no_go_visual_evidence_provenance():
+        raise ValueError("analysis completion sentinel has invalid visual evidence provenance")
     report = _read_json_mapping(analysis_path / "validation_report.json")
     expected_metadata = {
         "schema_version": 2,
         "status": "validated",
         "analysis_mode": "calibration_no_go",
         "official_test_loaded": False,
-        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
-        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "official_test_scope": NO_GO_OFFICIAL_TEST_SCOPE,
+        "visual_sequence_evaluation": NO_GO_VISUAL_SEQUENCE_EVALUATION,
     }
     for field, expected_value in expected_metadata.items():
         if report.get(field) != expected_value:
             raise ValueError(f"no-go analysis report has invalid {field!r}")
+    if report.get("visual_evidence_provenance") != no_go_visual_evidence_provenance():
+        raise ValueError("no-go analysis report has invalid visual evidence provenance")
     expected_digests = {
         "synthetic_input": sha256_file(Path(synthetic_root) / "COMPLETE.json"),
         "calibration_input": sha256_file(Path(calibration_root) / "COMPLETE.json"),
@@ -498,14 +533,15 @@ def validate_no_go_analysis_inputs(
         or calibration_summary.get("passed_gates") != 21
         or calibration_summary.get("total_gates") != 22
         or calibration_summary.get("official_test_loaded") is not False
-        or calibration_summary.get("official_test_scope")
-        != "reported_calibration_and_final_evidential_visual_runner"
-        or calibration_summary.get("visual_sequence_evaluation")
-        != "not_run_by_prespecified_stopping_rule"
+        or calibration_summary.get("official_test_scope") != NO_GO_OFFICIAL_TEST_SCOPE
+        or calibration_summary.get("visual_sequence_evaluation") != NO_GO_VISUAL_SEQUENCE_EVALUATION
+        or calibration_summary.get("inference_note") != NO_GO_INFERENCE_NOTE
         or calibration_summary.get("calibration_complete_sha256")
         != expected_digests["calibration_input"]
     ):
         raise ValueError("analysis calibration summary differs from its validated no-go input")
+    if calibration_summary.get("visual_evidence_provenance") != no_go_visual_evidence_provenance():
+        raise ValueError("analysis calibration summary has invalid visual evidence provenance")
     return report
 
 

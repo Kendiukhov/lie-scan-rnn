@@ -140,6 +140,25 @@ def test_analysis_cli_requires_exactly_one_visual_outcome() -> None:
         )
 
 
+def test_no_go_provenance_explicitly_discloses_excluded_test_smoke() -> None:
+    analysis = _analysis_module()
+
+    provenance = analysis.no_go_visual_evidence_provenance()
+
+    assert provenance["reported_evidence"] == {
+        "scope": "reported_calibration_and_final_evidential_visual_runner",
+        "official_test_loaded": False,
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+    }
+    assert provenance["excluded_retained_smoke"] == {
+        "relative_path": "artifacts/runs/vision_checkpoint_smoke_v2",
+        "included_in_analysis": False,
+        "official_test_loaded": True,
+        "evidential_status": "non_evidential",
+        "protocol_status": "gate_bypassing_smoke",
+    }
+
+
 def test_synthetic_radius_summary_does_not_require_vision_rows() -> None:
     analysis = _analysis_module()
     records = pd.DataFrame(

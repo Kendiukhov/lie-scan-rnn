@@ -15,6 +15,10 @@ from lie_scan.provenance import integrity_inventory, write_dataframe, write_json
 from lie_scan.result_validation import (
     CALIBRATION_NO_GO_FAILED_GATES,
     COVARIANCE_METRICS,
+    NO_GO_INFERENCE_NOTE,
+    NO_GO_OFFICIAL_TEST_SCOPE,
+    NO_GO_VISUAL_SEQUENCE_EVALUATION,
+    no_go_visual_evidence_provenance,
     validate_final_runs,
     validate_no_go_inputs,
 )
@@ -264,6 +268,7 @@ def run_no_go_analysis(arguments: argparse.Namespace, config: dict[str, object])
     )
     if tuple(failed_gates) != CALIBRATION_NO_GO_FAILED_GATES:
         raise ValueError("validated calibration failure set changed before analysis")
+    visual_evidence_provenance = no_go_visual_evidence_provenance()
 
     arguments.output.mkdir(parents=True)
     write_json(arguments.output / "validation_report.json", validated.report)
@@ -300,16 +305,13 @@ def run_no_go_analysis(arguments: argparse.Namespace, config: dict[str, object])
             "passed_gates": total_gates - len(failed_gates),
             "failed_gates": failed_gates,
             "official_test_loaded": False,
-            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
-            "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+            "official_test_scope": NO_GO_OFFICIAL_TEST_SCOPE,
+            "visual_sequence_evaluation": NO_GO_VISUAL_SEQUENCE_EVALUATION,
+            "visual_evidence_provenance": visual_evidence_provenance,
             "metrics": validated.calibration_metrics,
             "gates": validated.calibration_gate_report["gates"],
             "calibration_complete_sha256": validated.report["calibration_input"]["complete_sha256"],
-            "inference_note": (
-                "This development diagnostic stops the visual pilot; it is not evidence on "
-                "official-test visual sequences. Earlier non-evidential debugging is outside "
-                "this field's explicitly reported scope."
-            ),
+            "inference_note": NO_GO_INFERENCE_NOTE,
         },
     )
     write_json(
@@ -318,6 +320,9 @@ def run_no_go_analysis(arguments: argparse.Namespace, config: dict[str, object])
             "status": "complete",
             "analysis_mode": "calibration_no_go",
             "official_test_loaded": False,
+            "official_test_scope": NO_GO_OFFICIAL_TEST_SCOPE,
+            "visual_sequence_evaluation": NO_GO_VISUAL_SEQUENCE_EVALUATION,
+            "visual_evidence_provenance": visual_evidence_provenance,
             "files": integrity_inventory([arguments.output], relative_to=arguments.output),
         },
     )

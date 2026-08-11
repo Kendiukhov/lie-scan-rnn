@@ -881,49 +881,86 @@ def test_no_go_analysis_validation_binds_synthetic_and_calibration(tmp_path: Pat
     analysis.mkdir()
     for filename in set(ANALYSIS_NO_GO_REQUIRED_FILES) - {"validation_report.json"}:
         (analysis / filename).write_text("fixture\n", encoding="utf-8")
-    write_json(
-        analysis / "validation_report.json",
-        {
-            "schema_version": 2,
-            "status": "validated",
-            "analysis_mode": "calibration_no_go",
+    visual_evidence_provenance = {
+        "reported_evidence": {
+            "scope": "reported_calibration_and_final_evidential_visual_runner",
             "official_test_loaded": False,
-            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
             "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
-            "synthetic_input": {
-                "complete_sha256": _sha256(synthetic / "COMPLETE.json"),
-            },
-            "calibration_input": {
-                "complete_sha256": _sha256(calibration / "COMPLETE.json"),
-                "gate_decision": "no_go",
-                "failed_gates": ["translation_edge_position_degradation"],
-                "passed_gates": 21,
-                "total_gates": 22,
-            },
         },
+        "excluded_retained_smoke": {
+            "relative_path": "artifacts/runs/vision_checkpoint_smoke_v2",
+            "included_in_analysis": False,
+            "official_test_loaded": True,
+            "evidential_status": "non_evidential",
+            "protocol_status": "gate_bypassing_smoke",
+        },
+    }
+    inference_note = (
+        "The false official-test-loading and not-run sequence-evaluation fields apply only "
+        "to the reported development calibration and final evidential visual runner. The "
+        "retained gate-bypassing smoke at artifacts/runs/vision_checkpoint_smoke_v2 did load "
+        "official-test data, but it is non-evidential, excluded from this analysis, and "
+        "contributes no metrics."
     )
-    write_json(
-        analysis / "calibration_summary.json",
-        {
-            "decision": "no_go",
+    validation_report = {
+        "schema_version": 2,
+        "status": "validated",
+        "analysis_mode": "calibration_no_go",
+        "official_test_loaded": False,
+        "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "visual_evidence_provenance": visual_evidence_provenance,
+        "synthetic_input": {
+            "complete_sha256": _sha256(synthetic / "COMPLETE.json"),
+        },
+        "calibration_input": {
+            "complete_sha256": _sha256(calibration / "COMPLETE.json"),
+            "gate_decision": "no_go",
             "failed_gates": ["translation_edge_position_degradation"],
             "passed_gates": 21,
             "total_gates": 22,
-            "official_test_loaded": False,
-            "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
-            "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
-            "calibration_complete_sha256": _sha256(calibration / "COMPLETE.json"),
         },
-    )
+    }
     write_json(
-        analysis / "COMPLETE.json",
-        {
-            "status": "complete",
-            "analysis_mode": "calibration_no_go",
-            "official_test_loaded": False,
-            "files": integrity_inventory([analysis], relative_to=analysis),
-        },
+        analysis / "validation_report.json",
+        validation_report,
     )
+    calibration_summary = {
+        "decision": "no_go",
+        "failed_gates": ["translation_edge_position_degradation"],
+        "passed_gates": 21,
+        "total_gates": 22,
+        "official_test_loaded": False,
+        "official_test_scope": ("reported_calibration_and_final_evidential_visual_runner"),
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "visual_evidence_provenance": visual_evidence_provenance,
+        "calibration_complete_sha256": _sha256(calibration / "COMPLETE.json"),
+        "inference_note": inference_note,
+    }
+    write_json(
+        analysis / "calibration_summary.json",
+        calibration_summary,
+    )
+    completion = {
+        "status": "complete",
+        "analysis_mode": "calibration_no_go",
+        "official_test_loaded": False,
+        "official_test_scope": "reported_calibration_and_final_evidential_visual_runner",
+        "visual_sequence_evaluation": "not_run_by_prespecified_stopping_rule",
+        "visual_evidence_provenance": visual_evidence_provenance,
+    }
+
+    def write_analysis_completion(payload: dict[str, object]) -> None:
+        (analysis / "COMPLETE.json").unlink(missing_ok=True)
+        write_json(
+            analysis / "COMPLETE.json",
+            {
+                **payload,
+                "files": integrity_inventory([analysis], relative_to=analysis),
+            },
+        )
+
+    write_analysis_completion(completion)
 
     report = validate_no_go_analysis_inputs(
         analysis,
@@ -931,6 +968,29 @@ def test_no_go_analysis_validation_binds_synthetic_and_calibration(tmp_path: Pat
         calibration_root=calibration,
     )
     assert report["analysis_mode"] == "calibration_no_go"
+
+    for target, payload in (
+        ("validation_report.json", validation_report),
+        ("calibration_summary.json", calibration_summary),
+        ("COMPLETE.json", completion),
+    ):
+        ambiguous_payload = {
+            key: value for key, value in payload.items() if key != "visual_evidence_provenance"
+        }
+        if target == "COMPLETE.json":
+            write_analysis_completion(ambiguous_payload)
+        else:
+            write_json(analysis / target, ambiguous_payload)
+            write_analysis_completion(completion)
+        with pytest.raises(ValueError, match="visual evidence provenance"):
+            validate_no_go_analysis_inputs(
+                analysis,
+                synthetic_root=synthetic,
+                calibration_root=calibration,
+            )
+        if target != "COMPLETE.json":
+            write_json(analysis / target, payload)
+        write_analysis_completion(completion)
 
     (calibration / "COMPLETE.json").unlink()
     write_json(
