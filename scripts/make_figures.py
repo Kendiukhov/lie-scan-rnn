@@ -332,15 +332,15 @@ def configure_style() -> None:
 def architecture_figure() -> Figure:
     """Show the data path and the boundary of the conditional exactness claim."""
 
-    figure, axis = plt.subplots(figsize=(7.2, 3.1))
+    figure, axis = plt.subplots(figsize=(7.2, 3.9))
     axis.set_xlim(0.0, 12.0)
-    axis.set_ylim(0.0, 5.1)
+    axis.set_ylim(0.0, 6.0)
     axis.axis("off")
 
     exact_region = FancyBboxPatch(
-        (4.15, 0.55),
-        5.45,
-        3.8,
+        (3.85, 0.55),
+        5.70,
+        4.40,
         boxstyle="round,pad=0.12,rounding_size=0.12",
         facecolor="#EAF4FB",
         edgecolor="#0072B2",
@@ -350,8 +350,8 @@ def architecture_figure() -> Figure:
     )
     axis.add_patch(exact_region)
     axis.text(
-        6.875,
-        4.25,
+        6.70,
+        4.78,
         "Exact ordered composition given the links\n(up to floating-point error)",
         ha="center",
         va="top",
@@ -361,20 +361,20 @@ def architecture_figure() -> Figure:
 
     box(
         axis,
-        0.25,
-        2.05,
-        1.65,
-        1.2,
-        "Adjacent frames\n$x_{t-1}, x_t$",
+        0.10,
+        2.25,
+        1.55,
+        1.45,
+        "Adjacent\nframes\n$x_{t-1}, x_t$",
         face="#F3F3F3",
         edge="#555555",
     )
     box(
         axis,
-        2.15,
-        1.8,
+        1.85,
+        2.00,
         1.75,
-        1.7,
+        1.95,
         "Frame-pair\nencoder\n$E(x_{t-1},x_t)$",
         face="#FFF2CC",
         edge="#A67600",
@@ -382,40 +382,40 @@ def architecture_figure() -> Figure:
     )
     box(
         axis,
-        4.4,
-        2.05,
+        4.05,
+        2.25,
+        1.40,
         1.45,
-        1.2,
-        "Ordered link\n$a_t\\in SE(2)$",
+        "Ordered\nlink\n$a_t\\in SE(2)$",
         face="#DCEEFF",
         edge="#0072B2",
     )
     box(
         axis,
-        6.15,
-        1.65,
-        1.7,
-        2.0,
-        "Associative scan\n\n$a_1\\diamond a_2=a_2a_1$\n(noncommutative)",
-        face="#DCEEFF",
-        edge="#0072B2",
-    )
-    box(
-        axis,
-        8.15,
+        5.70,
+        1.95,
+        2.00,
         2.05,
-        1.2,
-        1.2,
+        "Associative\nscan\n$a_1\\diamond a_2=a_2a_1$\n(order matters)",
+        face="#DCEEFF",
+        edge="#0072B2",
+    )
+    box(
+        axis,
+        7.95,
+        2.25,
+        1.35,
+        1.45,
         "Prefixes\n$P_t=a_t\\cdots a_1$",
         face="#DCEEFF",
         edge="#0072B2",
     )
     box(
         axis,
-        9.9,
-        1.8,
-        1.85,
-        1.7,
+        9.60,
+        1.95,
+        2.25,
+        2.05,
         "Pose / image\nreadout\n$p_t=P_t p_0$\n$\\rho(p_t)x_{\\rm ref}$",
         face="#FFF2CC",
         edge="#A67600",
@@ -423,45 +423,48 @@ def architecture_figure() -> Figure:
     )
 
     for start, end in (
-        ((1.9, 2.65), (2.15, 2.65)),
-        ((3.9, 2.65), (4.4, 2.65)),
-        ((5.85, 2.65), (6.15, 2.65)),
-        ((7.85, 2.65), (8.15, 2.65)),
-        ((9.35, 2.65), (9.9, 2.65)),
+        ((1.65, 2.975), (1.85, 2.975)),
+        ((3.60, 2.975), (4.05, 2.975)),
+        ((5.45, 2.975), (5.70, 2.975)),
+        ((7.70, 2.975), (7.95, 2.975)),
+        ((9.30, 2.975), (9.60, 2.975)),
     ):
         arrow(axis, start, end)
 
     axis.text(
-        3.025,
-        1.47,
-        "Estimated links are not guaranteed exact",
+        2.725,
+        1.62,
+        "Estimated links:\nnot guaranteed exact",
         ha="center",
         va="top",
         color="#7A5600",
+        fontsize=7.5,
     )
     axis.text(
-        10.825,
-        1.47,
-        "Bilinear resampling and cropping\nare not exact group actions",
+        10.725,
+        1.62,
+        "Bilinear readout:\nnot exact under resampling/cropping",
         ha="center",
         va="top",
         color="#7A5600",
+        fontsize=7.5,
     )
     axis.text(
-        6.99,
-        0.9,
-        "Parallel depth $O(\\log T)$; work $O(T\\log T)$ for Hillis--Steele",
+        6.70,
+        0.82,
+        "Hillis--Steele scan: depth $O(\\log T)$, work $O(T\\log T)$",
         ha="center",
         va="center",
         color="#005A8D",
+        fontsize=7.5,
     )
     axis.text(
         0.15,
-        4.8,
+        5.85,
         "Lie-Scan pipeline and exactness boundary",
         ha="left",
         va="top",
-        fontsize=13,
+        fontsize=12,
         weight="bold",
     )
     return figure
@@ -473,7 +476,7 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
     summary = inputs["synthetic_summary"]
     raw = inputs["synthetic_raw"]
     adjacent = inputs["synthetic_adjacent"]
-    figure, axes = plt.subplots(2, 2, figsize=(7.2, 5.2))
+    figure, axes = plt.subplots(2, 2, figsize=(7.2, 6.2))
 
     joint = filter_rows(summary, condition="joint")
     plot_error_by_length(
@@ -527,8 +530,8 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
             bbox_to_anchor=(0.5, 0.005),
             ncol=min(4, len(handles)),
         )
-    figure.suptitle("Synthetic pose integration", fontsize=14, weight="bold", y=0.995)
-    figure.tight_layout(rect=(0.0, 0.10, 1.0, 0.97), h_pad=2.3, w_pad=1.8)
+    figure.suptitle("Synthetic pose integration", fontsize=12, weight="bold", y=0.995)
+    figure.tight_layout(rect=(0.02, 0.15, 0.99, 0.95), h_pad=3.2, w_pad=2.0)
     return figure
 
 
@@ -538,7 +541,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     summary = inputs["synthetic_summary"]
     require_exact_values(summary, "condition", SYNTHETIC_CONDITIONS, "synthetic conditions")
     methods = methods_in(summary)
-    figure, axes = plt.subplots(4, 2, figsize=(7.2, 9.0), sharex=True, sharey=True)
+    figure, axes = plt.subplots(4, 2, figsize=(7.2, 10.2), sharex=True, sharey=True)
     lengths = sorted(int(value) for value in summary["sequence_length"].unique())
     plotted = summary.loc[summary["method"].isin(methods)]
     upper = plotted["final_landmark_rmse_mean"] + plotted["final_landmark_rmse_seed_std"]
@@ -579,20 +582,19 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
 
     for axis in axes[-1, :]:
         axis.set_xlabel("Sequence length $T$")
-    for axis in axes[:, 0]:
-        axis.set_ylabel("Final landmark RMSE (pose units)")
+    figure.supylabel("Final landmark RMSE (pose units)", x=0.012, fontsize=8.5)
     add_panel_labels(axes)
     figure.legend(
         handles=method_legend_handles(methods),
         loc="lower center",
-        bbox_to_anchor=(0.5, 0.032),
+        bbox_to_anchor=(0.5, 0.036),
         ncol=4,
     )
     figure.text(
         0.5,
-        0.008,
-        "All validated compatible lengths and all nonduplicate methods are shown. "
-        "Lines are equal-seed means; bands show ±1 SD across seed means. "
+        0.004,
+        "All validated compatible lengths and nonduplicate methods are shown. Lines are "
+        "equal-seed means; bands show ±1 SD across seed means.\n"
         "The serial implementation is omitted because it duplicates Lie-Scan algebraically.",
         ha="center",
         va="bottom",
@@ -601,11 +603,11 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     )
     figure.suptitle(
         "Synthetic results across all prespecified conditions",
-        fontsize=14,
+        fontsize=12,
         weight="bold",
         y=0.997,
     )
-    figure.tight_layout(rect=(0.0, 0.095, 1.0, 0.975), h_pad=1.8, w_pad=1.5)
+    figure.tight_layout(rect=(0.035, 0.11, 0.995, 0.965), h_pad=2.4, w_pad=1.8)
     return figure
 
 
@@ -651,8 +653,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     if missing_metrics:
         raise ValueError(f"calibration summary is missing metrics: {sorted(missing_metrics)}")
 
-    figure = plt.figure(figsize=(7.2, 4.8))
-    grid = figure.add_gridspec(2, 3, height_ratios=(1.0, 1.05), hspace=0.48, wspace=0.35)
+    figure = plt.figure(figsize=(7.2, 5.9))
+    grid = figure.add_gridspec(2, 3, height_ratios=(1.0, 1.05), hspace=0.62, wspace=0.58)
     history_axis = figure.add_subplot(grid[0, :2])
     gate_axis = figure.add_subplot(grid[0, 2])
     position_axis = figure.add_subplot(grid[1, 0])
@@ -694,18 +696,18 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     history_axis.set_xlabel("Epoch")
     history_axis.set_ylabel("Normalized pair-training loss")
     history_axis.set_yscale("log")
-    history_axis.set_title("Development training and validation history")
+    history_axis.set_title("Development loss")
     history_axis.legend(loc="best")
 
     gate_axis.axis("off")
-    gate_axis.set_title("Prespecified gate outcome", loc="left")
+    gate_axis.set_title("Gate decision", loc="left")
     gate_axis.text(
         0.02,
         0.82,
         "NO-GO",
         transform=gate_axis.transAxes,
         color="#B43C2E",
-        fontsize=21,
+        fontsize=18,
         weight="bold",
     )
     gate_axis.text(
@@ -713,7 +715,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         0.65,
         "21 / 22 gates passed",
         transform=gate_axis.transAxes,
-        fontsize=12,
+        fontsize=10.5,
         weight="bold",
     )
     gate_axis.text(
@@ -721,7 +723,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         0.49,
         "Failed: translation edge / central\nnormalized MSE ratio > 2",
         transform=gate_axis.transAxes,
-        fontsize=8.5,
+        fontsize=7.5,
         color="#B43C2E",
     )
     gate_axis.text(
@@ -730,7 +732,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         "Official test not loaded by the reported\n"
         "calibration or a final/evidential visual runner.",
         transform=gate_axis.transAxes,
-        fontsize=8.2,
+        fontsize=7.2,
     )
     gate_axis.text(
         0.02,
@@ -738,7 +740,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         "Only a gate-bypassing smoke endpoint exists;\n"
         "full-scale/evidential evaluation stopped.",
         transform=gate_axis.transAxes,
-        fontsize=8.2,
+        fontsize=7.2,
         weight="bold",
     )
 
@@ -762,8 +764,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     position_axis.bar(x_values + 0.18, edge, width=0.36, label="Edge", color="#D55E00")
     position_axis.set_xticks(x_values, primitives)
     position_axis.set_yscale("log")
-    position_axis.set_ylabel("Main normalized MSE")
-    position_axis.set_title("Position-stratified primitive error")
+    position_axis.set_ylabel("Normalized main MSE")
+    position_axis.set_title("Position-stratified error")
     position_axis.legend(loc="best")
 
     ratios = np.array(
@@ -783,7 +785,7 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     ratio_axis.text(
         0.98,
         2.0,
-        "frozen maximum = 2",
+        "maximum = 2",
         transform=ratio_axis.get_yaxis_transform(),
         ha="right",
         va="bottom",
@@ -793,8 +795,8 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     for index, value in enumerate(ratios):
         ratio_axis.text(index, value, f"{value:.2f}", ha="center", va="bottom", fontsize=8)
     ratio_axis.set_xticks(x_values, primitives)
-    ratio_axis.set_ylabel("Edge / central normalized MSE")
-    ratio_axis.set_title("Frozen position-generalization gate")
+    ratio_axis.set_ylabel("Edge / central MSE")
+    ratio_axis.set_title("Frozen position gate")
     set_nonnegative_limits(ratio_axis, pd.Series([*ratios, 2.0]))
 
     learned = np.array(
@@ -815,36 +817,36 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         x_values - 0.18,
         learned,
         width=0.36,
-        label="Learned encoder",
+        label="Encoder",
         color="#0072B2",
     )
     primitive_axis.bar(
         x_values + 0.18,
         identity,
         width=0.36,
-        label="Identity predictor",
+        label="Identity",
         color="#999999",
     )
     primitive_axis.set_xticks(x_values, primitives)
     primitive_axis.set_yscale("log")
-    primitive_axis.set_ylabel("Main normalized MSE")
-    primitive_axis.set_title("Primitive learning check")
+    primitive_axis.set_ylabel("Normalized main MSE")
+    primitive_axis.set_title("Encoder vs identity")
     primitive_axis.legend(loc="best")
 
     for label, axis in zip("abcde", figure.axes, strict=True):
         axis.text(
-            -0.06,
-            1.08,
+            -0.10,
+            1.06,
             label,
             transform=axis.transAxes,
-            fontsize=12,
+            fontsize=9.5,
             weight="bold",
             ha="right",
             va="top",
         )
     figure.suptitle(
         "Seed-904 MNIST development calibration: prespecified no-go",
-        fontsize=14,
+        fontsize=12,
         weight="bold",
         y=0.995,
     )
@@ -852,15 +854,15 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
         0.5,
         0.006,
         "Calibration used only an official-training split (50k train / 10k validation). "
-        "The diagnostic pool has 2,048 pairs per primitive; position bars use the frozen "
-        "central/edge radial subsets. A separate gate-bypassing smoke is plumbing-only, "
-        "not scientific evidence.",
+        "The diagnostic pool has 2,048 pairs per primitive;\n"
+        "position bars use the frozen central/edge radial subsets. A separate gate-bypassing "
+        "smoke is plumbing-only, not scientific evidence.",
         ha="center",
         va="bottom",
         fontsize=7.5,
         color="#444444",
     )
-    figure.subplots_adjust(top=0.91, bottom=0.12)
+    figure.subplots_adjust(top=0.91, bottom=0.13, left=0.08, right=0.99)
     return figure
 
 
@@ -1581,7 +1583,7 @@ def numerical_figure(inputs: dict[str, Any]) -> Figure:
     """Plot observed timing and annotate numerical and rasterization audits."""
 
     timing = inputs["benchmark"]
-    figure, axes = plt.subplots(2, 2, figsize=(7.2, 5.0))
+    figure, axes = plt.subplots(2, 2, figsize=(7.2, 6.2))
     plot_timing(axes[0, 0], timing, "forward", "Forward pass")
     plot_timing(axes[0, 1], timing, "forward_backward", "Forward + backward")
     plot_speedup(axes[1, 0], timing)
@@ -1592,8 +1594,8 @@ def numerical_figure(inputs: dict[str, Any]) -> Figure:
         inputs["order_audit"],
     )
     add_panel_labels(axes)
-    figure.suptitle("Numerical agreement and observed parallelism", fontsize=14, weight="bold")
-    figure.tight_layout(rect=(0.0, 0.0, 1.0, 0.96), h_pad=2.2, w_pad=2.0)
+    figure.suptitle("Numerical agreement and observed parallelism", fontsize=12, weight="bold")
+    figure.tight_layout(rect=(0.02, 0.02, 0.99, 0.95), h_pad=3.0, w_pad=2.2)
     return figure
 
 
@@ -1676,21 +1678,17 @@ def plot_seed_comparison(axis: Axes, records: pd.DataFrame, title: str, ylabel: 
             zorder=3,
         )
         axis.hlines(values.mean(), index - 0.25, index + 0.25, color="#111111", linewidth=2.0)
-    axis.set_xticks(range(len(methods)), [style_for(method)[0] for method in methods], rotation=28)
+    axis.set_xticks(
+        range(len(methods)),
+        [style_for(method)[0] for method in methods],
+        rotation=32,
+        ha="right",
+        rotation_mode="anchor",
+    )
     axis.set_ylabel(ylabel)
     axis.set_yscale("symlog", linthresh=1e-7)
     set_nonnegative_limits(axis, seed_means["final_landmark_rmse"])
     axis.set_title(title)
-    axis.text(
-        0.99,
-        0.98,
-        "points: seed means\nblack ticks: cross-seed means",
-        transform=axis.transAxes,
-        ha="right",
-        va="top",
-        fontsize=7.5,
-        color="#444444",
-    )
 
 
 def plot_adjacent_recovery(axis: Axes, records: pd.DataFrame, title: str) -> None:
@@ -1727,7 +1725,13 @@ def plot_adjacent_recovery(axis: Axes, records: pd.DataFrame, title: str) -> Non
     )
     for index, (left, right) in enumerate(zip(target, predicted, strict=True)):
         axis.plot([index - 0.10, index + 0.10], [left, right], color="#BBBBBB", linewidth=0.8)
-    axis.set_xticks(x_values, [style_for(method)[0] for method in methods], rotation=28)
+    axis.set_xticks(
+        x_values,
+        [style_for(method)[0] for method in methods],
+        rotation=32,
+        ha="right",
+        rotation_mode="anchor",
+    )
     axis.set_ylabel("Landmark displacement after swap")
     axis.set_title(title)
     axis.legend(loc="best")
@@ -1760,7 +1764,13 @@ def plot_commuting_controls(
         positions = [item[0] for item in available]
         values = [condition_rows.loc[item[1], "final_landmark_rmse_mean"] for item in available]
         axis.plot(positions, values, color=color, marker=marker, linestyle="-", label=label)
-    axis.set_xticks(x_values, [style_for(method)[0] for method in methods], rotation=28)
+    axis.set_xticks(
+        x_values,
+        [style_for(method)[0] for method in methods],
+        rotation=32,
+        ha="right",
+        rotation_mode="anchor",
+    )
     axis.set_ylabel("Final landmark RMSE (pose units)")
     axis.set_yscale("symlog", linthresh=1e-7)
     set_nonnegative_limits(axis, records["final_landmark_rmse_mean"])
@@ -1896,19 +1906,6 @@ def plot_timing(axis: Axes, timing: pd.DataFrame, direction: str, title: str) ->
     axis.set_ylabel("Observed time (ms; median and IQR)")
     axis.set_title(title)
     axis.legend(loc="best")
-    if "device" in selected and not selected.empty:
-        device = ", ".join(sorted(selected["device"].astype(str).unique()))
-        batch = ", ".join(sorted(selected["batch_size"].astype(str).unique()))
-        axis.text(
-            0.02,
-            0.98,
-            f"device: {device}; batch: {batch}",
-            transform=axis.transAxes,
-            ha="left",
-            va="top",
-            fontsize=7.5,
-            color="#444444",
-        )
 
 
 def plot_speedup(axis: Axes, timing: pd.DataFrame) -> None:
@@ -1943,16 +1940,6 @@ def plot_speedup(axis: Axes, timing: pd.DataFrame) -> None:
     axis.set_ylabel("Speedup = serial time / scan time")
     axis.set_title("Observed speedup")
     axis.legend(loc="best")
-    axis.text(
-        0.02,
-        0.98,
-        "Scan depth $O(\\log T)$; serial depth $O(T)$\nHillis--Steele work $O(T\\log T)$",
-        transform=axis.transAxes,
-        ha="left",
-        va="top",
-        fontsize=7.5,
-        color="#444444",
-    )
 
 
 def plot_audit_panel(
@@ -2019,8 +2006,8 @@ def plot_audit_panel(
         ha="left",
         va="top",
         family="DejaVu Sans Mono",
-        fontsize=8.1,
-        linespacing=1.45,
+        fontsize=7.2,
+        linespacing=1.25,
     )
     axis.text(
         0.02,
@@ -2032,6 +2019,7 @@ def plot_audit_panel(
         va="bottom",
         color="#7A5600",
         weight="bold",
+        fontsize=7.2,
         bbox={"boxstyle": "round,pad=0.35", "facecolor": "#FFF2CC", "edgecolor": "#A67600"},
     )
 
@@ -2213,11 +2201,11 @@ def add_panel_labels(axes: np.ndarray[Any, Any]) -> None:
     labels = [chr(ord("a") + index) for index in range(len(flattened))]
     for label, axis in zip(labels, flattened, strict=True):
         axis.text(
-            -0.02,
-            1.08,
+            -0.08,
+            1.06,
             label,
             transform=axis.transAxes,
-            fontsize=12,
+            fontsize=9.5,
             weight="bold",
             ha="right",
             va="top",
@@ -2249,7 +2237,14 @@ def box(
         linestyle=linestyle,
     )
     axis.add_patch(patch)
-    axis.text(x + width / 2.0, y + height / 2.0, label, ha="center", va="center")
+    axis.text(
+        x + width / 2.0,
+        y + height / 2.0,
+        label,
+        ha="center",
+        va="center",
+        fontsize=7.5,
+    )
 
 
 def arrow(axis: Axes, start: tuple[float, float], end: tuple[float, float]) -> None:
