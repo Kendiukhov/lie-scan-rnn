@@ -7,6 +7,9 @@ import math
 import torch
 
 from lie_scan.finite_group import (
+    act_image as finite_act_image,
+)
+from lie_scan.finite_group import (
     compose as finite_compose,
 )
 from lie_scan.finite_group import (
@@ -118,6 +121,20 @@ def run_numerical_audit(
     report["finite_dynamic_gauge_exact"] = bool(
         torch.equal(finite_parallel_prefix(finite_transformed, 31), finite_expected)
     )
+    finite_image = torch.arange(31 * 31, dtype=torch.int64).reshape(31, 31)
+    finite_left = finite_links[:, 0]
+    finite_right = finite_links[:, 1]
+    finite_direct = finite_act_image(
+        finite_compose(finite_left, finite_right, 31),
+        finite_image,
+        31,
+    )
+    finite_successive = finite_act_image(
+        finite_left,
+        finite_act_image(finite_right, finite_image, 31),
+        31,
+    )
+    report["finite_image_action_exact"] = bool(torch.equal(finite_direct, finite_successive))
     return report
 
 
@@ -155,6 +172,8 @@ def rasterization_composition_audit(
         "relative_residual_median": float(quantiles[0]),
         "relative_residual_p95": float(quantiles[1]),
         "relative_residual_max": float(residuals.max()),
+        "absolute_mse_mean": float((successive - direct).square().mean()),
+        "absolute_mae_mean": float((successive - direct).abs().mean()),
     }
 
 
