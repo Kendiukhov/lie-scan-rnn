@@ -25,10 +25,16 @@ from lie_scan.provenance import (
 )
 from lie_scan.result_validation import validate_calibration_artifact
 from lie_scan.synthetic import SyntheticBatch, VelocityRegime, adjacent_rotation_translation_swap
-from lie_scan.synthetic_experiment import LEARNED_METHODS, candidate_grid, resolve_device
+from lie_scan.synthetic_experiment import (
+    LEARNED_METHODS,
+    TrainingConfig,
+    candidate_grid,
+    resolve_device,
+)
 from lie_scan.vision import pad_to_canvas, sample_frame_pairs
 from lie_scan.vision_experiment import (
     STANDARD_AGGREGATORS,
+    EncoderTrainingResult,
     ImagePartition,
     build_rendered_sequences,
     estimate_adjacent_links,
@@ -57,6 +63,12 @@ CONTROL_CONDITIONS = (
     ("rotation_control", "rotation", "mnist_train"),
     ("translation_control", "translation", "mnist_train"),
 )
+VISION_CHECKPOINT_SCHEMA_VERSION = 1
+_AGGREGATOR_MODEL_TYPES = {
+    "gru": "GRUPoseIntegrator",
+    "independent_flow_gru": "IndependentFlowGRU",
+    "learned_pose_composer": "LearnedPoseComposer",
+}
 
 
 def main() -> None:
@@ -274,7 +286,10 @@ def main() -> None:
         history = fitted.history.copy()
         history.insert(0, "seed", seed)
         histories.append(history)
-        torch.save(fitted.encoder.state_dict(), checkpoint_root / f"seed-{seed}_encoder.pt")
+        torch.save(
+            _encoder_checkpoint_envelope(fitted, seed=seed),
+            checkpoint_root / f"seed-{seed}_encoder.pt",
+        )
 
         with ComputeInterval(
             ledger,
@@ -317,7 +332,16 @@ def main() -> None:
                 {"seed": seed, "model": model_name, **asdict(selected_config)}
             )
         for model_name, model in aggregator_selection.models.items():
-            torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
+            torch.save(
+                _aggregator_checkpoint_envelope(
+                    model,
+                    model_name=model_name,
+                    seed=seed,
+                    selected_config=aggregator_selection.selected_configs[model_name],
+                    metadata=aggregator_selection.metadata,
+                ),
+                checkpoint_root / f"seed-{seed}_{model_name}.pt",
+            )
 
         schedules = [
             (name, condition, regime, length)
@@ -810,6 +834,138 @@ def evaluate_link_diagnostics(
 
 def _tensor_sha256(value: torch.Tensor) -> str:
     return hashlib.sha256(value.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
+
+
+def _encoder_checkpoint_envelope(
+    fitted: EncoderTrainingResult,
+    *,
+    seed: int,
+) -> dict[str, object]:
+    """Build a portable encoder checkpoint tied to its recorded validation minimum."""
+
+    history = fitted.history
+    required_columns = {"epoch", "validation_loss"}
+    missing_columns = required_columns - set(history)
+    if missing_columns or history.empty:
+        raise ValueError("encoder history must be nonempty and contain epoch and validation_loss")
+    validation_losses = pd.to_numeric(history["validation_loss"], errors="coerce")
+    if not validation_losses.map(math.isfinite).all():
+        raise ValueError("encoder history validation losses must be finite")
+    minimum_position = int(validation_losses.to_numpy().argmin())
+    minimum_row = history.iloc[minimum_position]
+    history_best_epoch = int(minimum_row["epoch"])
+    history_best_loss = float(minimum_row["validation_loss"])
+    if int(fitted.best_epoch) != history_best_epoch or not math.isclose(
+        float(fitted.best_validation_loss),
+        history_best_loss,
+        rel_tol=1e-12,
+        abs_tol=1e-12,
+    ):
+        raise ValueError("encoder report disagrees with its history minimum")
+    model_type = type(fitted.encoder).__name__
+    if model_type != "PairTransitionEncoder":
+        raise ValueError(f"unexpected encoder model type: {model_type}")
+    return {
+        "schema_version": VISION_CHECKPOINT_SCHEMA_VERSION,
+        "model_type": model_type,
+        "seed": int(seed),
+        "best_epoch": history_best_epoch,
+        "best_validation_loss": history_best_loss,
+        "history_minimum": {
+            "epoch": history_best_epoch,
+            "validation_loss": history_best_loss,
+        },
+        "epochs_trained": int(len(history)),
+        "state_dict": _portable_state_dict(fitted.encoder),
+    }
+
+
+def _aggregator_checkpoint_envelope(
+    model: torch.nn.Module,
+    *,
+    model_name: str,
+    seed: int,
+    selected_config: TrainingConfig,
+    metadata: pd.DataFrame,
+) -> dict[str, object]:
+    """Build an aggregator checkpoint from its unique selected metadata row."""
+
+    expected_model_type = _AGGREGATOR_MODEL_TYPES.get(model_name)
+    if expected_model_type is None:
+        raise ValueError(f"unknown visual aggregator model: {model_name}")
+    model_type = type(model).__name__
+    if model_type != expected_model_type:
+        raise ValueError(
+            f"visual aggregator {model_name!r} has model type {model_type!r}, "
+            f"expected {expected_model_type!r}"
+        )
+    required_columns = {
+        "seed",
+        "model",
+        "candidate_index",
+        "selected",
+        "best_epoch",
+        "best_validation_loss",
+    }
+    expected_config = asdict(selected_config)
+    missing_columns = (required_columns | set(expected_config)) - set(metadata)
+    if missing_columns:
+        raise ValueError(
+            f"visual aggregator metadata is missing columns: {sorted(missing_columns)}"
+        )
+    selected_rows = metadata.loc[
+        (metadata["seed"] == seed)
+        & (metadata["model"] == model_name)
+        & metadata["selected"].astype(bool)
+    ]
+    if len(selected_rows) != 1:
+        raise ValueError(
+            f"expected one selected metadata row for seed={seed}, model={model_name!r}"
+        )
+    selected_row = selected_rows.iloc[0]
+    recorded_config = {
+        field: _config_metadata_value(selected_row[field], expected_value)
+        for field, expected_value in expected_config.items()
+    }
+    if recorded_config != expected_config:
+        raise ValueError("aggregator selected config disagrees with selected metadata")
+    best_epoch = int(selected_row["best_epoch"])
+    best_validation_loss = float(selected_row["best_validation_loss"])
+    if best_epoch < 0 or not math.isfinite(best_validation_loss):
+        raise ValueError("aggregator selected metadata contains an invalid validation minimum")
+    return {
+        "schema_version": VISION_CHECKPOINT_SCHEMA_VERSION,
+        "model_type": model_type,
+        "model": model_name,
+        "seed": int(seed),
+        "candidate_index": int(selected_row["candidate_index"]),
+        "selected_config": recorded_config,
+        "best_epoch": best_epoch,
+        "best_validation_loss": best_validation_loss,
+        "state_dict": _portable_state_dict(model),
+    }
+
+
+def _config_metadata_value(value: object, expected_value: object) -> object:
+    """Recover a JSON-like config value from a pandas metadata scalar."""
+
+    if expected_value is None:
+        if value is None or bool(pd.isna(value)):
+            return None
+        return value
+    if isinstance(expected_value, bool):
+        return bool(value)
+    if isinstance(expected_value, int):
+        return int(value)
+    if isinstance(expected_value, float):
+        return float(value)
+    return value.item() if hasattr(value, "item") else value
+
+
+def _portable_state_dict(model: torch.nn.Module) -> dict[str, torch.Tensor]:
+    """Detach and copy model weights to CPU for portable immutable checkpoints."""
+
+    return {name: value.detach().cpu().clone() for name, value in model.state_dict().items()}
 
 
 if __name__ == "__main__":
