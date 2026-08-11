@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from lie_scan.provenance import write_dataframe, write_json
+from lie_scan.provenance import integrity_inventory, write_dataframe, write_json
+from lie_scan.result_validation import COVARIANCE_METRICS, validate_final_runs
 from lie_scan.statistics import hierarchical_bootstrap_ci
 
 POSE_METRICS = (
@@ -19,7 +20,26 @@ POSE_METRICS = (
     "final_translation_error",
     "final_rotation_error_rad",
 )
-VISION_METRICS = (*POSE_METRICS, "final_image_mse", "final_foreground_iou")
+DECOMPOSITION_POSE_METRICS = (
+    "path_rotation_error_rad",
+    "final_rotation_error_rad",
+    "path_translation_error",
+    "final_translation_error",
+    "path_landmark_rmse",
+    "final_landmark_rmse",
+)
+DECOMPOSITION_METRICS = tuple(
+    f"{prefix}_{metric}"
+    for prefix in ("aggregation", "link_propagation")
+    for metric in DECOMPOSITION_POSE_METRICS
+)
+VISION_METRICS = (
+    *POSE_METRICS,
+    "final_image_mse",
+    "final_foreground_iou",
+    *DECOMPOSITION_METRICS,
+)
+LANDMARK_RADII = (0.25, 0.5, 1.0)
 
 
 def main() -> None:
@@ -31,14 +51,21 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.output.exists():
         raise FileExistsError(f"refusing to overwrite existing analysis: {arguments.output}")
-    arguments.output.mkdir(parents=True)
 
     config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
     bootstrap = config["statistics"]
-    synthetic = pd.read_csv(arguments.synthetic / "per_sequence.csv.gz")
-    vision = pd.read_csv(arguments.vision / "per_sequence.csv.gz")
-    synthetic_adjacent = pd.read_csv(arguments.synthetic / "adjacent_swap.csv.gz")
-    vision_adjacent = pd.read_csv(arguments.vision / "adjacent_swap.csv.gz")
+    validated = validate_final_runs(
+        arguments.synthetic,
+        arguments.vision,
+        config_path=arguments.config,
+    )
+    synthetic = validated.synthetic
+    vision = validated.vision
+    synthetic_adjacent = validated.synthetic_adjacent
+    vision_adjacent = validated.vision_adjacent
+    encoder_covariance = validated.encoder_covariance
+    arguments.output.mkdir(parents=True)
+    write_json(arguments.output / "validation_report.json", validated.report)
 
     synthetic_summary = summarize_across_seeds(
         synthetic,
@@ -65,6 +92,11 @@ def main() -> None:
         group_columns=("velocity_regime", "sequence_length", "link_tier", "method"),
         metric_columns=("target_pair_gap", "predicted_pair_gap", "pair_gap_abs_error"),
     )
+    encoder_covariance_summary = summarize_across_seeds(
+        encoder_covariance,
+        group_columns=("evaluation_condition", "sequence_length", "link_tier"),
+        metric_columns=COVARIANCE_METRICS,
+    )
     write_dataframe(arguments.output / "synthetic_summary.csv", synthetic_summary)
     write_dataframe(arguments.output / "vision_summary.csv", vision_summary)
     write_dataframe(
@@ -72,6 +104,14 @@ def main() -> None:
         synthetic_adjacent_summary,
     )
     write_dataframe(arguments.output / "vision_adjacent_summary.csv", vision_adjacent_summary)
+    write_dataframe(
+        arguments.output / "encoder_covariance_summary.csv",
+        encoder_covariance_summary,
+    )
+    write_dataframe(
+        arguments.output / "landmark_radius_summary.csv",
+        landmark_radius_summary(synthetic, vision),
+    )
 
     primary = {
         "synthetic": primary_effects(
@@ -105,8 +145,28 @@ def main() -> None:
             confidence_level=bootstrap["confidence_level"],
             seed=41001,
         ),
+        "vision_oracle_link": primary_effects(
+            vision.loc[
+                (vision["evaluation_condition"] == "joint_ood")
+                & (vision["sequence_length"] == 24)
+                & (vision["link_tier"] == "oracle_link")
+            ],
+            reference="lie_scan",
+            baselines=("factorized", "lie_additive", "bch2"),
+            metric="final_landmark_rmse",
+            n_resamples=bootstrap["bootstrap_replicates"],
+            confidence_level=bootstrap["confidence_level"],
+            seed=51001,
+        ),
     }
     write_json(arguments.output / "primary_effects.json", primary)
+    write_json(
+        arguments.output / "COMPLETE.json",
+        {
+            "status": "complete",
+            "files": integrity_inventory([arguments.output], relative_to=arguments.output),
+        },
+    )
 
 
 def summarize_across_seeds(
@@ -164,21 +224,35 @@ def primary_effects(
         baseline_clusters = _method_clusters(records, baseline, metric)
         if reference_clusters.keys() != baseline_clusters.keys():
             raise ValueError(f"seed mismatch between {reference} and {baseline}")
+        for cluster_seed in reference_clusters:
+            reference_ids, _ = reference_clusters[cluster_seed]
+            baseline_ids, _ = baseline_clusters[cluster_seed]
+            if not np.array_equal(reference_ids, baseline_ids):
+                raise ValueError(
+                    f"sequence-ID mismatch between {reference} and {baseline} "
+                    f"for seed={cluster_seed}"
+                )
+        reference_values = {
+            cluster_seed: values for cluster_seed, (_, values) in reference_clusters.items()
+        }
+        baseline_values = {
+            cluster_seed: values for cluster_seed, (_, values) in baseline_clusters.items()
+        }
         interval = hierarchical_bootstrap_ci(
-            reference_clusters,
-            baseline_clusters,
+            reference_values,
+            baseline_values,
             n_resamples=n_resamples,
             confidence_level=confidence_level,
             seed=seed + baseline_index,
         )
         seed_effects = {
             cluster_seed: float(
-                reference_clusters[cluster_seed].mean() - baseline_clusters[cluster_seed].mean()
+                reference_values[cluster_seed].mean() - baseline_values[cluster_seed].mean()
             )
-            for cluster_seed in reference_clusters
+            for cluster_seed in reference_values
         }
-        baseline_mean = float(np.mean([values.mean() for values in baseline_clusters.values()]))
-        reference_mean = float(np.mean([values.mean() for values in reference_clusters.values()]))
+        baseline_mean = float(np.mean([values.mean() for values in baseline_values.values()]))
+        reference_mean = float(np.mean([values.mean() for values in reference_values.values()]))
         outputs.append(
             {
                 "reference": reference,
@@ -205,17 +279,64 @@ def _method_clusters(
     records: pd.DataFrame,
     method: str,
     metric: str,
-) -> dict[int, np.ndarray]:
+) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     selected = records.loc[records["method"] == method]
     if selected.empty:
         raise ValueError(f"no records for method {method!r}")
-    clusters: dict[int, np.ndarray] = {}
+    clusters: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for seed, group in selected.groupby("seed", sort=True):
         ordered = group.sort_values("sequence_id")
         if ordered["sequence_id"].duplicated().any():
             raise ValueError(f"duplicate sequence ids for method={method}, seed={seed}")
-        clusters[int(seed)] = ordered[metric].to_numpy(dtype=np.float64)
+        clusters[int(seed)] = (
+            ordered["sequence_id"].to_numpy(dtype=np.int64),
+            ordered[metric].to_numpy(dtype=np.float64),
+        )
     return clusters
+
+
+def landmark_radius_summary(synthetic: pd.DataFrame, vision: pd.DataFrame) -> pd.DataFrame:
+    """Return the pre-specified endpoint landmark sensitivity at three body radii."""
+
+    synthetic_records = synthetic.rename(columns={"condition": "evaluation_condition"}).copy()
+    synthetic_records["link_tier"] = "exact_link"
+    frames: list[pd.DataFrame] = []
+    group_columns = ("evaluation_condition", "sequence_length", "link_tier", "method")
+    specifications = (
+        ("synthetic", synthetic_records),
+        ("vision", vision),
+    )
+    for dataset, records in specifications:
+        for radius in LANDMARK_RADII:
+            values = endpoint_landmark_rmse(records, radius=radius)
+            working = records[[*group_columns, "seed"]].copy()
+            working["final_landmark_rmse"] = values
+            summary = summarize_across_seeds(
+                working,
+                group_columns=group_columns,
+                metric_columns=("final_landmark_rmse",),
+            )
+            summary.insert(0, "dataset", dataset)
+            summary.insert(1, "landmark_radius", radius)
+            frames.append(summary)
+    return pd.concat(frames, ignore_index=True, sort=False)
+
+
+def endpoint_landmark_rmse(records: pd.DataFrame, *, radius: float) -> np.ndarray:
+    """Recompute endpoint landmark RMSE from translation and wrapped-angle errors."""
+
+    if not np.isfinite(radius) or radius <= 0.0:
+        raise ValueError("landmark radius must be finite and positive")
+    required = {"final_translation_error", "final_rotation_error_rad"}
+    missing = required - set(records)
+    if missing:
+        raise ValueError(f"records are missing landmark components: {sorted(missing)}")
+    translation = records["final_translation_error"].to_numpy(dtype=np.float64)
+    rotation = records["final_rotation_error_rad"].to_numpy(dtype=np.float64)
+    if not np.isfinite(translation).all() or not np.isfinite(rotation).all():
+        raise ValueError("landmark components must be finite")
+    rotational_displacement = 2.0 * radius * np.sin(0.5 * rotation)
+    return np.sqrt(translation**2 + rotational_displacement**2)
 
 
 if __name__ == "__main__":

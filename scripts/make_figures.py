@@ -16,6 +16,8 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
+from lie_scan.result_validation import validate_analysis_inputs
+
 # Okabe--Ito-derived colors, paired with distinct markers and line styles so that
 # methods remain distinguishable in grayscale and for readers with color-vision deficits.
 METHOD_STYLE = {
@@ -54,6 +56,11 @@ def main() -> None:
         if not source.is_dir():
             raise FileNotFoundError(f"{name.replace('_', '-')} directory does not exist: {source}")
 
+    validate_analysis_inputs(
+        arguments.analysis,
+        synthetic_root=arguments.synthetic_run,
+        vision_root=arguments.vision_run,
+    )
     inputs = load_inputs(arguments)
     arguments.output.mkdir(parents=True, exist_ok=False)
     configure_style()
@@ -535,7 +542,7 @@ def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
     normalized = {value: normalize_regime(value) for value in raw_values}
     train_value = first_matching_regime(
         normalized,
-        ("mnist_train", "train", "training", "iid"),
+        ("mnist_train", "train", "training", "in_support"),
         contains="train",
     )
     extrapolation_value = first_matching_regime(
