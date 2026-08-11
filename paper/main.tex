@@ -58,7 +58,12 @@ separate algebra from numerical error: at length 1,024, the largest float64 diff
 serial and Hillis--Steele products is $7.11\times10^{-14}$, and the largest dynamic-frame residual is
 $2.10\times10^{-13}$.  A separate bilinear raster stress test has mean relative residual $0.306$,
 demonstrating why pixel-space and latent-group claims must be separated.
-\pending{Insert the prespecified synthetic and MNIST learned-link findings after all final runs.}
+On the prespecified exact-link synthetic endpoint, \method obtains
+$(2.818\pm0.074)\times10^{-7}$ landmark RMSE (mean $\pm$ standard deviation over three seeds),
+compared with $0.1796\pm0.0054$ for the strongest non-exact comparator, BCH-2; the paired
+\method-minus-BCH-2 difference is $-0.1796$ with a descriptive 95\% hierarchical-bootstrap interval
+of $[-0.1861,-0.1737]$.  Commuting controls erase this structural advantage, as they should.
+\pending{Insert the prespecified MNIST learned-link finding after the final visual run.}
 Our intended empirical conclusion is deliberately conditional: ordered integration exactly realizes
 the product of its input links, while target-pose error can still be dominated---or partly offset---by
 link bias, visibility, and resampling.
@@ -841,7 +846,7 @@ does not measure accumulated blur in the primary MNIST pipeline, which renders e
 
 Table~\ref{tab:timing} reports synchronized eager-PyTorch MPS timing for a pose-only $\SE(2)$
 prefix workload with batch 128 in float32.  At length 2,048, the Hillis--Steele tensor
-implementation is 20.5 times faster than the Python serial loop for the forward pass and 24.4 times
+implementation is 24.5 times faster than the Python serial loop for the forward pass and 27.9 times
 faster for forward plus backward (ratios of medians).  This is a measurement of these
 implementations on an Apple M2 Pro, not a hardware-independent complexity result: the scan does
 $O(T\log T)$ work, whereas the loop incurs $T$ sequential framework launches.  Peak memory was not
@@ -860,49 +865,104 @@ excludes input generation, image encoding, rasterization, and the formal affine 
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}
 $T$ & Serial & Hillis--Steele & Serial & Hillis--Steele \\
 \midrule
-8    & 1.458 [1.311, 1.597] & 0.804 [0.783, 0.827] & 4.100 [4.015, 4.365] & 2.648 [2.320, 2.829] \\
-128  & 12.954 [12.407, 13.490] & 1.080 [1.025, 1.115] & 32.837 [32.428, 33.181] & 3.621 [3.379, 3.761] \\
-1024 & 79.687 [79.306, 80.056] & 3.711 [3.616, 3.809] & 274.694 [271.474, 280.341] & 12.083 [11.563, 12.173] \\
-2048 & 162.938 [160.970, 165.030] & 7.942 [7.585, 8.377] & 656.745 [649.904, 662.235] & 26.912 [26.079, 27.323] \\
+8    & 1.372 [1.318, 1.406] & 0.826 [0.816, 0.853] & 4.012 [3.956, 4.132] & 2.263 [2.243, 2.314] \\
+128  & 12.744 [12.330, 13.668] & 1.044 [1.029, 1.087] & 32.353 [31.807, 32.998] & 3.349 [3.285, 3.409] \\
+1024 & 81.555 [80.664, 82.355] & 3.560 [3.491, 3.625] & 281.056 [276.688, 282.961] & 11.144 [11.081, 11.191] \\
+2048 & 167.138 [165.853, 168.578] & 6.814 [6.778, 6.917] & 612.550 [604.746, 617.812] & 21.919 [21.746, 21.996] \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Synthetic integration}
 
-\pending{Replace this paragraph with the final prespecified synthetic results.  Report the primary
-length-24 odd-plus-velocity-extrapolation landmark RMSE for every method and seed; the paired
-bootstrap interval; commuting, adjacent-swap, commutator, and length controls; parameter counts;
-rotation and translation components; landmark-radius sensitivity; and every exception to the
-expected ordering.  Do not select conditions after inspection.}
+With exact supplied links, the primary length-24 joint order-and-velocity shift gives the expected
+but deliberately narrow result: ordered products remain at numerical precision.  Table~\ref{tab:synthetic-primary}
+reports all 1,000 sequences per seed.  \method has mean endpoint landmark RMSE
+$2.818\times10^{-7}$; it is lower for every seed than each of the six prespecified non-exact
+comparators.  The paired differences $\Delta=e_L^{\text{Lie-Scan}}-e_L^{\text{baseline}}$ and
+their finite-hierarchy intervals are in the last column.  BCH-2 is a strong approximation at
+$0.1796$, substantially better than the generic GRU ($0.2899$), learned composer ($0.2893$), and
+the factorized or Lie-additive endpoints (both $1.2561$).  The independent-flow GRU is worst at
+$1.2680$.  Serial ordered composition is slightly \emph{better} than the scan on this cell
+($2.549\times10^{-7}$ versus $2.818\times10^{-7}$); this is floating-point reduction order, not a
+meaningful accuracy reversal.  Across every synthetic record, the largest coordinate difference
+between scan and serial products is $5.25\times10^{-6}$.
 
 \begin{table}[t]
 \centering
-\small
-\caption{\pending{Synthetic primary endpoint: final landmark RMSE on odd-template,
-velocity-extrapolation, length-24 sequences.  Populate from immutable per-sequence records.}}
+\scriptsize
+\caption{Synthetic primary endpoint: final unit-radius landmark RMSE on odd-template,
+velocity-extrapolation, length-24 sequences with exact links.  Each seed column is the mean over
+1,000 paired sequences; the next column is the equal-seed mean $\pm$ sample standard deviation.
+$\Delta$ is \method minus the named method; negative favors \method.  Brackets are descriptive
+95\% paired hierarchical-bootstrap intervals (2,000 replicates).  Serial is an implementation
+reference, not a prespecified inferential comparator.}
 \label{tab:synthetic-primary}
-\begin{tabular}{lrrrr}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrrr}
 \toprule
-Method & Seed 11 & Seed 23 & Seed 47 & Mean $\pm$ seed SD \\
+Method & Seed 11 & Seed 23 & Seed 47 & Mean $\pm$ seed SD & $\Delta$ [95\% interval] \\
 \midrule
-Lie-Scan & -- & -- & -- & -- \\
-Factorized flows & -- & -- & -- & -- \\
-Lie-additive & -- & -- & -- & -- \\
-BCH-2 & -- & -- & -- & -- \\
-GRU & -- & -- & -- & -- \\
-Independent-flow GRU & -- & -- & -- & -- \\
-Learned composer & -- & -- & -- & -- \\
+Lie-Scan & $2.903\times10^{-7}$ & $2.773\times10^{-7}$ & $2.778\times10^{-7}$ &
+$2.818\times10^{-7}\pm7.362\times10^{-9}$ & reference \\
+Serial ordered product & $2.554\times10^{-7}$ & $2.549\times10^{-7}$ & $2.544\times10^{-7}$ &
+$2.549\times10^{-7}\pm5.091\times10^{-10}$ & implementation check \\
+Factorized flows & 1.3126 & 1.2382 & 1.2174 & $1.2561\pm0.0501$ & $-1.2561$ [$-1.3119,-1.2098$] \\
+Lie-additive & 1.3126 & 1.2382 & 1.2174 & $1.2561\pm0.0501$ & $-1.2561$ [$-1.3093,-1.2054$] \\
+BCH-2 & 0.18533 & 0.17463 & 0.17877 & $0.17958\pm0.00539$ & $-0.17958$ [$-0.18607,-0.17367$] \\
+GRU & 0.28668 & 0.29242 & 0.29063 & $0.28991\pm0.00293$ & $-0.28991$ [$-0.29806,-0.28204$] \\
+Independent-flow GRU & 1.3256 & 1.2498 & 1.2285 & $1.2680\pm0.0510$ & $-1.2680$ [$-1.3222,-1.2190$] \\
+Learned composer & 0.29804 & 0.29841 & 0.27133 & $0.28926\pm0.01553$ & $-0.28926$ [$-0.30238,-0.27271$] \\
 \bottomrule
 \end{tabular}
+}
 \end{table}
+
+The primary error components make the mechanism visible.  \method's mean final wrapped-angle and
+translation errors are $7.82\times10^{-9}$ radians and $2.699\times10^{-7}$ pose units; its path
+landmark RMSE is $1.593\times10^{-7}$.  The corresponding $(e_R,e_u)$ pairs are
+$(1.31\times10^{-17},1.2561)$ for both factorized and Lie-additive aggregation,
+$(1.31\times10^{-17},0.17958)$ for BCH-2, $(0.04542,0.28165)$ for the GRU,
+$(0.005301,1.26795)$ for independent-flow GRU, and $(0.08338,0.26737)$ for the learned composer.
+Thus most additive and BCH-2 error is translation induced by ignoring higher-order rotation--translation
+interaction, whereas the learned models also make rotation errors.  Recomputing the endpoint metric
+at landmark radii $(0.25,0.5,1.0)$ gives $(2.700,2.702,2.709)\times10^{-7}$ for \method,
+$(0.2823,0.2840,0.2899)$ for the GRU, and $(0.2691,0.2737,0.2893)$ for the composer.  BCH-2 and the
+factorized/additive methods are unchanged to the shown precision because their endpoint rotation
+error is at roundoff; independent-flow GRU changes only from $1.26795$ to $1.26798$.
+
+The controls delimit this result.  At length 24, rotation-only paths give
+$1.66\times10^{-17}$ error for factorized, Lie-additive, and BCH-2 aggregation, while \method is at
+its float32 floor ($3.55\times10^{-7}$); translation-only paths give exactly zero for all analytic
+methods.  Learned-model errors range from $0.0180$ to $0.0647$ and from $0.0225$ to $0.0579$ on
+those two controls, respectively.  Thus commuting motion removes the structural advantage rather
+than merely shrinking it.  On the noncommuting commutator condition, \method remains at
+$2.62\times10^{-7}$, but the GRU ($0.02124$) beats BCH-2 ($0.02855$), an exception to their primary
+ordering.  For adjacent rotation--translation swaps at extrapolated magnitude and length 24, the
+absolute pair-gap errors are $2.30\times10^{-7}$ (\method), $0.1505$ (BCH-2), $0.2119$ (composer),
+and $0.3085$ (GRU); at training magnitude the GRU instead narrowly beats BCH-2
+($0.00884$ versus $0.01009$).
+
+Length extrapolation does not change the exact-product conclusion but exposes another baseline
+crossover.  From lengths 6 to 96 on the joint shift, \method grows only from
+$7.61\times10^{-8}$ to $6.89\times10^{-7}$, while BCH-2 grows from $0.0564$ to $1.2026$,
+the GRU from $0.0836$ to $1.2793$, and the composer from $0.1288$ to $1.0435$; the composer is
+therefore better than BCH-2 only at the longest tested horizon.  The selected widths are all 128,
+with 51,588 GRU, 101,379 independent-flow-GRU, and 18,180 composer parameters.  Five of the nine
+selected learned runs reached the 60-epoch budget (GRU seeds 11 and 23, and all composer seeds), so
+their relative ranking retains an optimization-budget caveat; we did not extend training after
+seeing final results.
 
 \begin{figure}[t]
 \centering
-\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}
-\caption{\pending{Synthetic error versus sequence length, faceted by order and velocity regime.
-Use a shared log-scale error axis, colorblind-safe method colors, paired uncertainty, and show all
-prespecified conditions rather than selected examples.}}
+\IfFileExists{figures/synthetic_all_conditions.pdf}{%
+\includegraphics[width=\linewidth]{figures/synthetic_all_conditions.pdf}%
+}{\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}}
+\caption{Final landmark RMSE for every prespecified synthetic condition and every compatible
+sequence length.  Lines are equal-seed means and bands are $\pm1$ sample standard deviation across
+the three seed means; the symmetric-logarithmic vertical scale has a linear region around the
+numerical floor.  All nonduplicate methods are shown.  Serial composition is omitted because it
+duplicates \method algebraically, with only floating-point reduction-order differences.}
 \label{fig:synthetic}
 \end{figure}
 
@@ -1012,8 +1072,11 @@ time order and use associativity to scan.  The important details are the composi
 standard two-endpoint frame-change law, and the boundary between exact latent algebra and inexact
 perception or rasterization.  The formal affine-composition rule extends this structure to a
 scannable class of hidden-state recurrences, but is not empirically evaluated here.
-\pending{Add one sentence stating the final synthetic and MNIST verdict,
-including any failed hypothesis.}  More realistic applications should preserve the same
+With exact synthetic links, ordered composition generalizes across unseen orders, magnitudes, and
+lengths at numerical precision, while BCH-2 is the strongest primary approximation and commuting
+controls confer no structural advantage.
+\pending{Add one sentence stating the final MNIST verdict, including any failed hypothesis.}
+More realistic applications should preserve the same
 separation: evaluate the motion encoder, group aggregator, and observation action with controlled
 contrasts, without assuming that their effects add or uniquely explain total error.
 
