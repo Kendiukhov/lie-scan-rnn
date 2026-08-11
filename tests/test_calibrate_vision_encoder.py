@@ -135,7 +135,7 @@ def test_frozen_configuration_rejects_drift() -> None:
     assert resolved["runtime"]["diagnostic_pairs_per_primitive"] == 2_048
     assert resolved["runtime"]["train_pairs_per_epoch"] == 30_000
     assert resolved["runtime"]["max_epochs"] == 80
-    assert resolved["runtime"]["patience"] == 10
+    assert resolved["runtime"]["patience"] == 6
     assert calibration.FROZEN_MNIST_TRAINING_CONFIG == {
         "canvas_size": 64,
         "train_pairs_per_epoch": 30_000,
@@ -147,15 +147,19 @@ def test_frozen_configuration_rejects_drift() -> None:
         "translation_loss_scale": 0.08,
         "batch_size": 128,
         "max_epochs": 80,
-        "patience": 10,
+        "patience": 6,
         "learning_rate": 0.001,
     }
     assert resolved["follow_up_amendment"] == calibration.FOLLOW_UP_AMENDMENT
     assert resolved["follow_up_amendment"]["predecessor_seed"] == 903
     assert resolved["follow_up_amendment"]["changed_fields"] == {
         "max_epochs": {"before": 40, "after": 80},
-        "patience": {"before": 6, "after": 10},
     }
+    assert resolved["follow_up_amendment"]["follow_up_design"] == ("fresh_disjoint_one_shot_seed")
+    assert resolved["follow_up_amendment"]["is_single_final_calibration"] is True
+    assert resolved["follow_up_amendment"]["failure_policy"] == (
+        "stop_without_further_seed_or_threshold_changes"
+    )
     drifted = yaml.safe_load(yaml.safe_dump(source))
     drifted["mnist"]["max_epochs"] = 79
     with pytest.raises(ValueError, match="frozen MNIST calibration configuration"):
@@ -429,7 +433,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
     calibration.write_completed_artifact(
         output,
         resolved_config={
-            "runtime": {"seed": 904, "max_epochs": 80, "patience": 10},
+            "runtime": {"seed": 904, "max_epochs": 80, "patience": 6},
             "follow_up_amendment": calibration.FOLLOW_UP_AMENDMENT,
         },
         environment={"git_revision": "deadbeef"},
@@ -474,7 +478,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
         weights_only=True,
     )
     assert checkpoint["calibration_seed"] == 904
-    assert checkpoint["training_horizon"] == {"max_epochs": 80, "patience": 10}
+    assert checkpoint["training_horizon"] == {"max_epochs": 80, "patience": 6}
     assert checkpoint["best_epoch"] == 1
     assert checkpoint["best_validation_loss"] == pytest.approx(0.25)
 
@@ -485,7 +489,7 @@ def test_completed_artifact_is_hashed_last_and_refuses_overwrite(tmp_path: Path)
         calibration.write_completed_artifact(
             invalid_output,
             resolved_config={
-                "runtime": {"seed": 904, "max_epochs": 80, "patience": 10},
+                "runtime": {"seed": 904, "max_epochs": 80, "patience": 6},
                 "follow_up_amendment": calibration.FOLLOW_UP_AMENDMENT,
             },
             environment={"git_revision": "deadbeef"},

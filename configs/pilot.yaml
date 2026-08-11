@@ -68,7 +68,7 @@ mnist:
   translation_loss_scale: 0.08
   batch_size: 128
   max_epochs: 80
-  patience: 10
+  patience: 6
   learning_rate: 0.001
 
 statistics:

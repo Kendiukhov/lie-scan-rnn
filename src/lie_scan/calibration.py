@@ -14,8 +14,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-# These are the original seed-903 thresholds.  The seed-904 follow-up changes the training horizon
-# only; no diagnostic or decision threshold is amended.
+# These are the original seed-903 thresholds.  The seed-904 follow-up changes only the maximum
+# epoch ceiling; patience and every diagnostic and decision threshold remain unchanged.
 GATE_SPECIFICATION: dict[str, Any] = {
     "identity_loss_scale_ratio": {"minimum": 0.80, "maximum": 1.25},
     "primitive_main_mse_ratio_to_identity": {"maximum": 0.75},

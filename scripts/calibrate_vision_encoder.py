@@ -44,12 +44,17 @@ TRAIN_SIZE = 50_000
 VALIDATION_SIZE = 10_000
 
 # Seed 903 reached its 40-epoch limit with a materially improving validation curve and missed the
-# prespecified translation edge/central gate.  This independent follow-up changes only the two
-# stopping-horizon fields; all model, data, optimizer, diagnostic, and gate settings remain fixed.
+# prespecified translation edge/central gate.  Seed 904 is a fresh, disjoint, one-shot follow-up
+# that changes only the maximum epoch ceiling.  Patience never bound seed 903 and remains fixed.
+# This is the single final calibration: a no-go stops the visual study without further seed or
+# threshold changes.
 FOLLOW_UP_AMENDMENT: dict[str, Any] = {
-    "status": "prespecified_follow_up_after_no_go",
+    "status": "prespecified_single_final_follow_up_after_no_go",
     "predecessor_seed": 903,
     "follow_up_seed": CALIBRATION_SEED,
+    "follow_up_design": "fresh_disjoint_one_shot_seed",
+    "is_single_final_calibration": True,
+    "failure_policy": "stop_without_further_seed_or_threshold_changes",
     "predecessor_decision": "no_go",
     "predecessor_failed_gates": [
         "training_not_still_improving_at_limit",
@@ -57,7 +62,6 @@ FOLLOW_UP_AMENDMENT: dict[str, Any] = {
     ],
     "changed_fields": {
         "max_epochs": {"before": 40, "after": 80},
-        "patience": {"before": 6, "after": 10},
     },
 }
 
@@ -74,7 +78,7 @@ FROZEN_MNIST_TRAINING_CONFIG: dict[str, Any] = {
     "translation_loss_scale": 0.08,
     "batch_size": 128,
     "max_epochs": 80,
-    "patience": 10,
+    "patience": 6,
     "learning_rate": 0.001,
 }
 
@@ -282,8 +286,8 @@ def write_completed_artifact(
     patience = runtime.get("patience")
     if calibration_seed != CALIBRATION_SEED:
         raise ValueError(f"resolved calibration seed must equal {CALIBRATION_SEED}")
-    if max_epochs != 80 or patience != 10:
-        raise ValueError("resolved follow-up training horizon must be 80 epochs with patience 10")
+    if max_epochs != 80 or patience != 6:
+        raise ValueError("resolved follow-up training horizon must be 80 epochs with patience 6")
     if resolved_config.get("follow_up_amendment") != FOLLOW_UP_AMENDMENT:
         raise ValueError("resolved config omits the exact seed-904 follow-up amendment")
     if metrics.get("reported_best_epoch") != fitted.best_epoch or not math.isclose(
