@@ -48,11 +48,13 @@ All group-valued methods receive identical local transitions.
 - **Lie-additive:** transition logarithms are summed and exponentiated, also discarding ordering.
 - **BCH-2:** a serial second-order BCH recurrence that includes the leading commutator.
 - **GRU:** a generic learned recurrent pose integrator.
-- **Independent-flow GRU:** three independently recurrent flow channels, the learned baseline most
-  directly corresponding to independently learned one-parameter flows.
-- **Learned pose composer:** a learned recurrent correction around exact pairwise `SE(2)`
-  composition. This tests whether sequence learning, rather than the fixed associative scan, is
-  responsible for generalization.
+- **Independent-flow GRU:** disjoint recurrent states over rotation and two-dimensional
+  log-translation coordinates, the learned baseline most directly corresponding to independently
+  learned motion-family channels.
+- **Learned pose composer:** a sequential multilayer perceptron that maps the current predicted pose
+  and next link directly to the next pose, without enforcing the `SE(2)` product. This tests whether
+  learning a general binary state update, rather than using the fixed associative product, is
+  sufficient for generalization.
 
 All three learned baselines are selected by validation loss from hidden sizes `{32, 64, 128}` and
 learning rates `{3e-4, 1e-3}`; parameter counts are reported.
@@ -286,3 +288,4 @@ the exact binding. Smoke runs may bypass the gate only by recording that bypass 
 | 2026-08-11 | Prespecified a validation-only seed-903 MNIST encoder calibration, including primitive learning, cross-talk, direction, saturation, visibility, position, and training-integrity gates. | The failed debug seeds did not establish whether the frozen encoder settings can learn both primitives without positional or output-bound pathologies; a fail-closed calibration prevents spending the final-seed budget on an invalid measurement system. | No calibration was executed, no final-seed MNIST model was trained, and the official MNIST test dataset was not instantiated for this amendment. |
 | 2026-08-11 | Renamed only the visual evaluation labels to describe odd paths, interior in-range magnitudes, and magnitude extrapolation; the primary and covariance condition is `odd_magnitude_extrapolation`. Synthetic order-OOD terminology is unchanged. | The prior OOD/interpolation wording could incorrectly imply a sequence-training distribution for visual aggregators that never receive sequence training. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Added a validation-selected visual learned-aggregator phase after each frozen pair encoder: 20,000/3,000 even-path train/validation sequences at lengths 6 and 12, the full six-candidate grid for GRU, independent-flow GRU, and learned pose composer, learned-link-only evaluation including adjacent swaps, and an all-seed decision rule against independent-flow GRU. Bound every non-smoke run to the hashed, all-gates-`go` seed-903 calibration and byte-compatible pair-training code. Also clarified that the task is oracle-initialized planar image-pose tracking with active links that left-multiply canvas/world poses and rotations about the canvas origin. | An adversarial pre-run baseline audit found that analytic-only visual comparisons could not test the stated hypothesis against independently learned flow channels, that the calibration gate was not enforced by the final runner, and that “visual odometry” overstated the rendered-object task. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
+| 2026-08-11 | Corrected two learned-baseline descriptions: the independent-flow model has disjoint recurrent states for rotation and 2-D log-translation, while the pose composer is a sequential multilayer perceptron that directly predicts the next pose rather than a residual around exact `SE(2)` composition. | An independent pre-run audit found that the previous protocol wording misstated the unchanged implementations; the manuscript and code already described both architectures correctly. | No calibration or final-seed MNIST run had started, and no result was changed or inspected. |
