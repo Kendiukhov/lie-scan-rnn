@@ -737,8 +737,9 @@ def calibration_no_go_figure(inputs: dict[str, Any]) -> Figure:
     gate_axis.text(
         0.02,
         0.09,
-        "A gate-bypassing smoke exists, but is not evidence.\n"
-        "Full-scale/evidential evaluation stopped.",
+        "A gate-bypassing smoke:\n"
+        "not evidence.\n"
+        "Full-scale evaluation stopped.",
         transform=gate_axis.transAxes,
         fontsize=7.2,
         weight="bold",
