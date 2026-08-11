@@ -541,7 +541,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     summary = inputs["synthetic_summary"]
     require_exact_values(summary, "condition", SYNTHETIC_CONDITIONS, "synthetic conditions")
     methods = methods_in(summary)
-    figure, axes = plt.subplots(4, 2, figsize=(7.2, 10.2), sharex=True, sharey=True)
+    figure, axes = plt.subplots(4, 2, figsize=(7.2, 8.4), sharex=True, sharey=True)
     lengths = sorted(int(value) for value in summary["sequence_length"].unique())
     plotted = summary.loc[summary["method"].isin(methods)]
     upper = plotted["final_landmark_rmse_mean"] + plotted["final_landmark_rmse_seed_std"]
@@ -587,13 +587,13 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure.legend(
         handles=method_legend_handles(methods),
         loc="lower center",
-        bbox_to_anchor=(0.5, 0.036),
+        bbox_to_anchor=(0.5, 0.052),
         ncol=4,
     )
     figure.text(
         0.5,
         0.004,
-        "All compatible lengths and nonduplicate methods are shown.\n"
+        "All compatible lengths and every named method except serial are shown.\n"
         "Lines are equal-seed means; bands show ±1 SD across seed means.\n"
         "Serial is omitted because it duplicates Lie-Scan algebraically.",
         ha="center",
@@ -607,7 +607,7 @@ def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         weight="bold",
         y=0.997,
     )
-    figure.tight_layout(rect=(0.035, 0.11, 0.995, 0.965), h_pad=2.4, w_pad=1.8)
+    figure.tight_layout(rect=(0.035, 0.15, 0.995, 0.965), h_pad=1.8, w_pad=1.8)
     return figure
 
 
