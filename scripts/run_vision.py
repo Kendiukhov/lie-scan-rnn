@@ -23,6 +23,7 @@ from lie_scan.provenance import (
 )
 from lie_scan.synthetic import SyntheticBatch, adjacent_rotation_translation_swap
 from lie_scan.synthetic_experiment import resolve_device
+from lie_scan.vision import pad_to_canvas, sample_frame_pairs
 from lie_scan.vision_experiment import (
     STANDARD_AGGREGATORS,
     ImagePartition,
@@ -30,6 +31,7 @@ from lie_scan.vision_experiment import (
     estimate_adjacent_links,
     evaluate_vision_sequences,
     load_mnist_splits,
+    local_link_diagnostics,
     sample_rendered_sequences,
     train_pair_transition_encoder,
 )
@@ -114,6 +116,7 @@ def main() -> None:
     histories: list[pd.DataFrame] = []
     record_frames: list[pd.DataFrame] = []
     adjacent_frames: list[pd.DataFrame] = []
+    diagnostic_frames: list[pd.DataFrame] = []
 
     for seed in seeds:
         with ComputeInterval(
@@ -200,12 +203,30 @@ def main() -> None:
                     device=device,
                 )
             )
+            diagnostic_frames.append(
+                evaluate_link_diagnostics(
+                    fitted.encoder,
+                    splits.test,
+                    seed=seed,
+                    pair_count=min(32 if arguments.smoke else 5_000, len(splits.test)),
+                    canvas_size=vision["canvas_size"],
+                    initial_translation_range=tuple(vision["encoder_initial_translation"]),
+                    train_rotation_degrees=tuple(vision["train_rotation_degrees"]),
+                    train_translation=tuple(vision["train_translation"]),
+                    extrap_rotation_degrees=tuple(vision["extrap_rotation_degrees"]),
+                    extrap_translation=tuple(vision["extrap_translation"]),
+                    batch_size=vision["batch_size"],
+                    device=device,
+                )
+            )
 
     all_records = pd.concat(record_frames, ignore_index=True)
     all_histories = pd.concat(histories, ignore_index=True)
     all_adjacent = pd.concat(adjacent_frames, ignore_index=True)
+    all_diagnostics = pd.concat(diagnostic_frames, ignore_index=True)
     write_dataframe(arguments.output / "per_sequence.csv.gz", all_records)
     write_dataframe(arguments.output / "adjacent_swap.csv.gz", all_adjacent)
+    write_dataframe(arguments.output / "link_diagnostics.csv.gz", all_diagnostics)
     write_dataframe(arguments.output / "encoder_history.csv", all_histories)
     write_json(arguments.output / "environment.json", manifest)
 
@@ -377,6 +398,75 @@ def _partition_records(partition: ImagePartition, subset: str) -> pd.DataFrame:
             "digit_label": partition.labels.cpu().numpy(),
         }
     )
+
+
+def evaluate_link_diagnostics(
+    encoder: torch.nn.Module,
+    test_partition: ImagePartition,
+    *,
+    seed: int,
+    pair_count: int,
+    canvas_size: int,
+    initial_translation_range: tuple[float, float],
+    train_rotation_degrees: tuple[float, float],
+    train_translation: tuple[float, float],
+    extrap_rotation_degrees: tuple[float, float],
+    extrap_translation: tuple[float, float],
+    batch_size: int,
+    device: str,
+) -> pd.DataFrame:
+    """Evaluate fixed test-image links and expose position/visibility covariates."""
+
+    index_generator = torch.Generator(device="cpu").manual_seed(seed + 700_001)
+    selected = torch.randperm(len(test_partition), generator=index_generator)[:pair_count]
+    source_images = test_partition.images.index_select(0, selected)
+    source_labels = test_partition.labels.index_select(0, selected)
+    source_indices = test_partition.base_indices.index_select(0, selected)
+    frames: list[pd.DataFrame] = []
+    regimes = (
+        ("mnist_train", train_rotation_degrees, train_translation),
+        ("mnist_extrapolation", extrap_rotation_degrees, extrap_translation),
+    )
+    for regime_index, (regime, rotation_degrees, translation_range) in enumerate(regimes):
+        pairs = sample_frame_pairs(
+            source_images,
+            canvas_size=canvas_size,
+            rotation_range=tuple(math.radians(value) for value in rotation_degrees),
+            translation_range=translation_range,
+            initial_translation_range=initial_translation_range,
+            generator=torch.Generator(device="cpu").manual_seed(seed + 710_001 + regime_index),
+        )
+        predictions: list[torch.Tensor] = []
+        with torch.inference_mode():
+            for start in range(0, pair_count, batch_size):
+                stop = min(start + batch_size, pair_count)
+                predictions.append(
+                    encoder(
+                        pairs.previous_frames[start:stop].to(device),
+                        pairs.next_frames[start:stop].to(device),
+                    ).cpu()
+                )
+        predicted_links = torch.cat(predictions)
+        diagnostics = local_link_diagnostics(
+            predicted_links,
+            pairs.target_links,
+            pairs.initial_poses,
+            is_rotation=pairs.is_rotation,
+        )
+        padded_sources = pad_to_canvas(source_images, canvas_size)
+        source_mass = padded_sources.sum(dim=(-3, -2, -1)).clamp_min(1e-12)
+        diagnostics.insert(0, "seed", seed)
+        diagnostics.insert(1, "velocity_regime", regime)
+        diagnostics.insert(3, "base_index", source_indices.numpy())
+        diagnostics.insert(4, "digit_label", source_labels.numpy())
+        diagnostics["previous_retained_mass"] = (
+            pairs.previous_frames.sum(dim=(-3, -2, -1)) / source_mass
+        ).numpy()
+        diagnostics["next_retained_mass"] = (
+            pairs.next_frames.sum(dim=(-3, -2, -1)) / source_mass
+        ).numpy()
+        frames.append(diagnostics)
+    return pd.concat(frames, ignore_index=True)
 
 
 def _tensor_sha256(value: torch.Tensor) -> str:
