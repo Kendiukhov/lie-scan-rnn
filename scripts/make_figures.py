@@ -16,7 +16,14 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
-from lie_scan.result_validation import validate_analysis_inputs
+from lie_scan.result_validation import (
+    SYNTHETIC_CONTROL_CONDITIONS,
+    SYNTHETIC_PERMUTATION_CONDITIONS,
+    VISION_CONTROL_CONDITIONS,
+    VISION_LINK_TIERS,
+    VISION_PERMUTATION_CONDITIONS,
+    validate_analysis_inputs,
+)
 
 # Okabe--Ito-derived colors, paired with distinct markers and line styles so that
 # methods remain distinguishable in grayscale and for readers with color-vision deficits.
@@ -36,9 +43,86 @@ CONTROL_STYLE = {
     "rotation-control": ("Rotations only", "#CC79A7", "s"),
 }
 REGIME_STYLE = {
-    "train": ("Training velocity", "#0072B2", "o", "-"),
-    "extrapolation": ("Extrapolated velocity", "#D55E00", "s", "--"),
+    "train": ("Training magnitudes", "#0072B2", "o", "-"),
+    "extrapolation": ("Extrapolated magnitudes", "#D55E00", "s", "--"),
 }
+SYNTHETIC_CONDITIONS = (*SYNTHETIC_PERMUTATION_CONDITIONS, *SYNTHETIC_CONTROL_CONDITIONS)
+VISION_CONDITIONS = (*VISION_PERMUTATION_CONDITIONS, *VISION_CONTROL_CONDITIONS)
+CONDITION_LABELS = {
+    "even": "In-support order and velocity",
+    "odd": "Order OOD",
+    "interpolation": "Velocity interpolation",
+    "extrapolation": "Velocity extrapolation",
+    "joint": "Joint order and velocity OOD",
+    "commutator": "Commutator word",
+    "rotation-control": "Rotations only",
+    "translation-control": "Translations only",
+}
+TIER_STYLE = {
+    "learned_link": ("Estimated links", "-", "full"),
+    "oracle_link": ("Supplied links", "--", "none"),
+}
+TIER_COLOR = {"learned_link": "#D55E00", "oracle_link": "#0072B2"}
+
+
+def vision_condition_for(program: str, magnitude_regime: str) -> str:
+    """Resolve a condition by semantics so plots track validated naming changes."""
+
+    matches = [
+        name
+        for name, specification in VISION_PERMUTATION_CONDITIONS.items()
+        if specification == (program, magnitude_regime)
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            "expected one vision condition for "
+            f"program={program!r}, magnitude_regime={magnitude_regime!r}"
+        )
+    return matches[0]
+
+
+def vision_condition_label(condition: str) -> str:
+    """Describe a visual path without implying that path order was learned."""
+
+    if condition in VISION_PERMUTATION_CONDITIONS:
+        program, magnitude_regime = VISION_PERMUTATION_CONDITIONS[condition]
+        program_label = {"even": "Even path", "odd": "Odd path"}[program]
+        magnitude_label = {
+            "mnist_train": "in-support magnitudes",
+            "mnist_interpolation": "interior magnitudes",
+            "mnist_extrapolation": "extrapolated magnitudes",
+        }[magnitude_regime]
+        return f"{program_label}, {magnitude_label}"
+    if condition in VISION_CONTROL_CONDITIONS:
+        program, _magnitude_regime = VISION_CONTROL_CONDITIONS[condition]
+        return {
+            "commutator": "Commutator word",
+            "rotation": "Rotations only",
+            "translation": "Translations only",
+        }[program]
+    raise ValueError(f"unknown vision condition: {condition!r}")
+
+
+def vision_condition_short_label(condition: str) -> str:
+    """Return compact labels for the two covariance diagnostic paths."""
+
+    program, magnitude_regime = VISION_PERMUTATION_CONDITIONS[condition]
+    program_label = {"even": "Even", "odd": "Odd"}[program]
+    magnitude_label = {
+        "mnist_train": "support",
+        "mnist_interpolation": "interior",
+        "mnist_extrapolation": "extrapolated",
+    }[magnitude_regime]
+    return f"{program_label}/{magnitude_label}"
+
+
+def covariance_condition_order() -> tuple[str, str]:
+    """Return the prespecified even/support and odd/extrapolated covariance conditions."""
+
+    return (
+        vision_condition_for("even", "mnist_train"),
+        vision_condition_for("odd", "mnist_extrapolation"),
+    )
 
 
 def main() -> None:
@@ -68,8 +152,11 @@ def main() -> None:
     figures = {
         "architecture": architecture_figure(),
         "synthetic_results": synthetic_figure(inputs),
+        "synthetic_all_conditions": synthetic_all_conditions_figure(inputs),
         "mnist_results": mnist_figure(inputs),
+        "vision_all_conditions": vision_all_conditions_figure(inputs),
         "encoder_diagnostics": encoder_diagnostics_figure(inputs),
+        "encoder_covariance": encoder_covariance_figure(inputs),
         "numerical_parallelism": numerical_figure(inputs),
     }
     try:
@@ -84,14 +171,16 @@ def load_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
     """Load inputs before creating the output directory, avoiding empty failed runs."""
 
     link_diagnostics = read_required_csv(arguments.vision_run / "link_diagnostics.csv.gz")
+    encoder_covariance = read_required_csv(arguments.vision_run / "encoder_covariance.csv.gz")
     validate_link_diagnostics(link_diagnostics)
     return {
-        "synthetic_raw": read_csv_or_empty(arguments.synthetic_run / "per_sequence.csv.gz"),
-        "vision_raw": read_csv_or_empty(arguments.vision_run / "per_sequence.csv.gz"),
+        "synthetic_raw": read_required_csv(arguments.synthetic_run / "per_sequence.csv.gz"),
+        "vision_raw": read_required_csv(arguments.vision_run / "per_sequence.csv.gz"),
         "link_diagnostics": link_diagnostics,
-        "synthetic_summary": read_csv_or_empty(arguments.analysis / "synthetic_summary.csv"),
-        "vision_summary": read_csv_or_empty(arguments.analysis / "vision_summary.csv"),
-        "synthetic_adjacent": read_csv_or_empty(
+        "encoder_covariance": encoder_covariance,
+        "synthetic_summary": read_required_csv(arguments.analysis / "synthetic_summary.csv"),
+        "vision_summary": read_required_csv(arguments.analysis / "vision_summary.csv"),
+        "synthetic_adjacent": read_required_csv(
             arguments.analysis / "synthetic_adjacent_summary.csv"
         ),
         "benchmark": read_csv_or_empty(arguments.benchmark / "timing_summary.csv"),
@@ -358,14 +447,94 @@ def synthetic_figure(inputs: dict[str, Any]) -> Figure:
     return figure
 
 
+def synthetic_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
+    """Show every prespecified synthetic condition at every compatible length."""
+
+    summary = inputs["synthetic_summary"]
+    require_exact_values(summary, "condition", SYNTHETIC_CONDITIONS, "synthetic conditions")
+    methods = methods_in(summary)
+    figure, axes = plt.subplots(4, 2, figsize=(12.5, 12.2), sharex=True, sharey=True)
+    lengths = sorted(int(value) for value in summary["sequence_length"].unique())
+    plotted = summary.loc[summary["method"].isin(methods)]
+    upper = plotted["final_landmark_rmse_mean"] + plotted[
+        "final_landmark_rmse_seed_std"
+    ]
+
+    for axis, condition in zip(axes.flat, SYNTHETIC_CONDITIONS, strict=True):
+        condition_rows = summary.loc[summary["condition"] == condition]
+        for method in methods:
+            rows = condition_rows.loc[condition_rows["method"] == method].sort_values(
+                "sequence_length"
+            )
+            if rows.empty:
+                raise ValueError(f"synthetic supplement has no rows for {condition}/{method}")
+            label, color, marker, linestyle = style_for(method)
+            means = rows["final_landmark_rmse_mean"].to_numpy(dtype=float)
+            std = rows["final_landmark_rmse_seed_std"].to_numpy(dtype=float)
+            x_values = rows["sequence_length"].to_numpy(dtype=float)
+            axis.plot(
+                x_values,
+                means,
+                label=label,
+                color=color,
+                marker=marker,
+                linestyle=linestyle,
+            )
+            axis.fill_between(
+                x_values,
+                np.maximum(means - std, 0.0),
+                means + std,
+                color=color,
+                alpha=0.10,
+                linewidth=0.0,
+            )
+        axis.set_title(CONDITION_LABELS[condition])
+        axis.set_xscale("log", base=2)
+        axis.set_yscale("symlog", linthresh=1e-7)
+        axis.set_xticks(lengths, [str(length) for length in lengths])
+        set_nonnegative_limits(axis, upper)
+
+    for axis in axes[-1, :]:
+        axis.set_xlabel("Sequence length $T$")
+    for axis in axes[:, 0]:
+        axis.set_ylabel("Final landmark RMSE (pose units)")
+    add_panel_labels(axes)
+    figure.legend(
+        handles=method_legend_handles(methods),
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.032),
+        ncol=4,
+    )
+    figure.text(
+        0.5,
+        0.008,
+        "All validated compatible lengths and all nonduplicate methods are shown. "
+        "Lines are equal-seed means; bands show ±1 SD across seed means. "
+        "The serial implementation is omitted because it duplicates Lie-Scan algebraically.",
+        ha="center",
+        va="bottom",
+        fontsize=7.4,
+        color="#444444",
+    )
+    figure.suptitle(
+        "Synthetic results across all prespecified conditions",
+        fontsize=14,
+        weight="bold",
+        y=0.997,
+    )
+    figure.tight_layout(rect=(0.0, 0.095, 1.0, 0.975), h_pad=1.8, w_pad=1.5)
+    return figure
+
+
 def mnist_figure(inputs: dict[str, Any]) -> Figure:
     """Plot MNIST pose-integration results with perceptual error decomposition."""
 
     summary = inputs["vision_summary"]
     raw = inputs["vision_raw"]
+    primary_condition = vision_condition_for("odd", "mnist_extrapolation")
     learned_joint = filter_rows(
         summary,
-        evaluation_condition="joint_ood",
+        evaluation_condition=primary_condition,
         link_tier="learned_link",
     )
     figure, axes = plt.subplots(2, 2, figsize=(12.0, 8.2))
@@ -373,26 +542,26 @@ def mnist_figure(inputs: dict[str, Any]) -> Figure:
     plot_error_by_length(
         axes[0, 0],
         learned_joint,
-        "Estimated links: joint order + velocity shift",
+        "Estimated links: odd path + magnitude extrapolation",
         "Final landmark RMSE (normalized canvas)",
     )
     annotate_missing_length(axes[0, 0], learned_joint, requested=24)
 
     learned_joint_raw = filter_rows(
         raw,
-        evaluation_condition="joint_ood",
+        evaluation_condition=primary_condition,
         link_tier="learned_link",
     )
     selected, length_note = select_requested_length(learned_joint_raw, requested=24)
     plot_seed_comparison(
         axes[0, 1],
         selected,
-        title=length_title("Estimated links: method comparison", selected),
+        title=length_title("Odd extrapolated path: method comparison", selected),
         ylabel="Final landmark RMSE (normalized canvas)",
     )
     annotate_note(axes[0, 1], length_note)
 
-    both_tiers = filter_rows(summary, evaluation_condition="joint_ood")
+    both_tiers = filter_rows(summary, evaluation_condition=primary_condition)
     selected_tiers, tier_note = select_requested_length(both_tiers, requested=24)
     plot_link_tiers(
         axes[1, 0],
@@ -420,6 +589,114 @@ def mnist_figure(inputs: dict[str, Any]) -> Figure:
         )
     figure.suptitle("Rotating and translating MNIST", fontsize=14, weight="bold", y=0.995)
     figure.tight_layout(rect=(0.0, 0.10, 1.0, 0.97), h_pad=2.3, w_pad=1.8)
+    return figure
+
+
+def vision_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
+    """Show all vision conditions, methods, lengths, and supplied/estimated link tiers."""
+
+    summary = inputs["vision_summary"]
+    require_exact_values(
+        summary,
+        "evaluation_condition",
+        VISION_CONDITIONS,
+        "vision evaluation conditions",
+    )
+    require_exact_values(summary, "link_tier", VISION_LINK_TIERS, "vision link tiers")
+    methods_by_tier = {
+        tier: methods_in(summary.loc[summary["link_tier"] == tier])
+        for tier in VISION_LINK_TIERS
+    }
+    methods = ordered_methods(summary["method"])
+    figure, axes = plt.subplots(3, 3, figsize=(13.2, 10.0), sharex=True, sharey=True)
+    lengths = sorted(int(value) for value in summary["sequence_length"].unique())
+    plotted = summary.loc[summary["method"].isin(methods)]
+    upper = plotted["final_landmark_rmse_mean"] + plotted[
+        "final_landmark_rmse_seed_std"
+    ]
+
+    for axis, condition in zip(axes.flat, VISION_CONDITIONS, strict=True):
+        condition_rows = summary.loc[summary["evaluation_condition"] == condition]
+        for tier in VISION_LINK_TIERS:
+            for method in methods_by_tier[tier]:
+                _label, color, marker, _method_linestyle = style_for(method)
+                rows = condition_rows.loc[
+                    (condition_rows["method"] == method)
+                    & (condition_rows["link_tier"] == tier)
+                ].sort_values("sequence_length")
+                if rows.empty:
+                    raise ValueError(
+                        f"vision supplement has no rows for {condition}/{tier}/{method}"
+                    )
+                _tier_label, linestyle, fillstyle = TIER_STYLE[tier]
+                means = rows["final_landmark_rmse_mean"].to_numpy(dtype=float)
+                std = rows["final_landmark_rmse_seed_std"].to_numpy(dtype=float)
+                axis.errorbar(
+                    rows["sequence_length"],
+                    means,
+                    yerr=std,
+                    color=color,
+                    marker=marker,
+                    markerfacecolor="white" if fillstyle == "none" else color,
+                    markeredgewidth=1.1,
+                    linestyle=linestyle,
+                    linewidth=1.35,
+                    capsize=1.5,
+                    alpha=0.92,
+                )
+        axis.set_title(vision_condition_label(condition))
+        axis.set_xscale("log", base=2)
+        axis.set_yscale("symlog", linthresh=1e-7)
+        axis.set_xticks(lengths, [str(length) for length in lengths])
+        set_nonnegative_limits(axis, upper)
+
+    for axis in axes[-1, :]:
+        axis.set_xlabel("Sequence length $T$")
+    for axis in axes[:, 0]:
+        axis.set_ylabel("Final landmark RMSE\n(normalized canvas units)")
+    add_panel_labels(axes)
+    method_handles = []
+    for method in methods:
+        label, color, marker, _linestyle = style_for(method)
+        method_handles.append(
+            Line2D([], [], label=label, color=color, marker=marker, linestyle="-")
+        )
+    tier_handles = [
+        Line2D(
+            [],
+            [],
+            label=label,
+            color="#333333",
+            marker="o",
+            markerfacecolor="white" if fillstyle == "none" else "#333333",
+            linestyle=linestyle,
+        )
+        for label, linestyle, fillstyle in TIER_STYLE.values()
+    ]
+    figure.legend(
+        handles=[*method_handles, *tier_handles],
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.035),
+        ncol=6,
+    )
+    figure.text(
+        0.5,
+        0.008,
+        "All nine validated conditions, both link tiers, all compatible lengths, and all "
+        "nonduplicate methods available within each tier are shown. Error bars are ±1 SD across "
+        "equal-weight seed means; the serial algebraic duplicate is omitted.",
+        ha="center",
+        va="bottom",
+        fontsize=7.4,
+        color="#444444",
+    )
+    figure.suptitle(
+        "Vision results across all prespecified conditions",
+        fontsize=14,
+        weight="bold",
+        y=0.997,
+    )
+    figure.tight_layout(rect=(0.0, 0.10, 1.0, 0.97), h_pad=1.8, w_pad=1.4)
     return figure
 
 
@@ -495,6 +772,220 @@ def encoder_diagnostics_figure(inputs: dict[str, Any]) -> Figure:
     return figure
 
 
+def encoder_covariance_figure(inputs: dict[str, Any]) -> Figure:
+    """Separate learned-link covariance, oracle numerical error, and the raster floor."""
+
+    records = inputs["encoder_covariance"]
+    required = {
+        "seed",
+        "sequence_id",
+        "evaluation_condition",
+        "link_tier",
+        "local_path_landmark_rmse",
+        "local_final_landmark_rmse",
+        "prefix_path_landmark_rmse",
+        "prefix_final_landmark_rmse",
+        "raster_path_relative_residual",
+        "raster_final_relative_residual",
+    }
+    missing = required - set(records.columns)
+    if missing:
+        raise ValueError(f"encoder covariance is missing required columns: {sorted(missing)}")
+    conditions = covariance_condition_order()
+    require_exact_values(
+        records,
+        "evaluation_condition",
+        conditions,
+        "encoder covariance conditions",
+    )
+    require_exact_values(records, "link_tier", VISION_LINK_TIERS, "covariance link tiers")
+
+    local = covariance_endpoint_summary(records, scope="local")
+    prefix = covariance_endpoint_summary(records, scope="prefix")
+    figure, axes = plt.subplots(1, 3, figsize=(13.0, 5.0))
+    plot_covariance_pose_panel(axes[0], local, "Local link covariance")
+    plot_covariance_pose_panel(axes[1], prefix, "Ordered-prefix covariance")
+    pose_upper = pd.concat(
+        [
+            local["metric_mean"] + local["metric_seed_std"].fillna(0.0),
+            prefix["metric_mean"] + prefix["metric_seed_std"].fillna(0.0),
+        ],
+        ignore_index=True,
+    )
+    for axis in axes[:2]:
+        axis.set_yscale("symlog", linthresh=1e-12)
+        set_nonnegative_limits(axis, pose_upper)
+    plot_covariance_raster_panel(axes[2], records)
+
+    add_panel_labels(axes)
+    tier_handles = []
+    for tier in VISION_LINK_TIERS:
+        label, linestyle, fillstyle = TIER_STYLE[tier]
+        color = TIER_COLOR[tier]
+        tier_handles.append(
+            Line2D(
+                [],
+                [],
+                label=label,
+                color=color,
+                marker="o",
+                markerfacecolor="white" if fillstyle == "none" else color,
+                linestyle=linestyle,
+            )
+        )
+    figure.legend(
+        handles=tier_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.37, 0.035),
+        ncol=2,
+    )
+    figure.text(
+        0.5,
+        0.005,
+        "Path means and final-step errors are both shown. Pose panels use a symmetric-log "
+        "scale that is linear within 10⁻¹² of zero. Raster residuals are identical across "
+        "link tiers by construction and are counted once, not labeled as latent covariance.",
+        ha="center",
+        va="bottom",
+        fontsize=7.4,
+        color="#444444",
+    )
+    figure.suptitle(
+        "Dynamic-frame covariance and raster-action floor",
+        fontsize=14,
+        weight="bold",
+        y=0.995,
+    )
+    figure.tight_layout(rect=(0.0, 0.18, 1.0, 0.94), w_pad=1.7)
+    return figure
+
+
+def covariance_endpoint_summary(records: pd.DataFrame, *, scope: str) -> pd.DataFrame:
+    """Return equal-seed path/final landmark covariance summaries for one scope."""
+
+    frames = []
+    for endpoint in ("path", "final"):
+        metric = f"{scope}_{endpoint}_landmark_rmse"
+        summary = seed_balanced_metric_summary(
+            records,
+            group_columns=("evaluation_condition", "link_tier"),
+            metric=metric,
+        )
+        summary["endpoint"] = endpoint
+        frames.append(summary)
+    return pd.concat(frames, ignore_index=True)
+
+
+def plot_covariance_pose_panel(axis: Axes, summary: pd.DataFrame, title: str) -> None:
+    """Plot learned and oracle covariance for path means and final steps."""
+
+    categories = tuple(
+        (condition, endpoint)
+        for condition in covariance_condition_order()
+        for endpoint in ("path", "final")
+    )
+    positions = dict(zip(categories, (0, 1, 3, 4), strict=True))
+    for tier in VISION_LINK_TIERS:
+        tier_rows = summary.loc[summary["link_tier"] == tier].copy()
+        tier_rows["position"] = [
+            positions[(condition, endpoint)]
+            for condition, endpoint in zip(
+                tier_rows["evaluation_condition"], tier_rows["endpoint"], strict=True
+            )
+        ]
+        tier_rows = tier_rows.sort_values("position")
+        if len(tier_rows) != len(categories):
+            raise ValueError(f"covariance panel has incomplete {tier} endpoint coverage")
+        label, linestyle, fillstyle = TIER_STYLE[tier]
+        color = TIER_COLOR[tier]
+        axis.errorbar(
+            tier_rows["position"],
+            tier_rows["metric_mean"],
+            yerr=tier_rows["metric_seed_std"].fillna(0.0),
+            label=label,
+            color=color,
+            marker="o" if tier == "learned_link" else "s",
+            markerfacecolor="white" if fillstyle == "none" else color,
+            linestyle=linestyle,
+            capsize=2,
+        )
+    configure_covariance_category_axis(axis, categories, positions)
+    axis.set_ylabel("Landmark covariance discrepancy\n(normalized canvas units)")
+    axis.set_title(title)
+
+
+def plot_covariance_raster_panel(axis: Axes, records: pd.DataFrame) -> None:
+    """Plot the distinct image-resampling residual exactly once per sequence."""
+
+    raster_records = records.loc[records["link_tier"] == "oracle_link"]
+    frames = []
+    for endpoint in ("path", "final"):
+        summary = seed_balanced_metric_summary(
+            raster_records,
+            group_columns=("evaluation_condition",),
+            metric=f"raster_{endpoint}_relative_residual",
+        )
+        summary["endpoint"] = endpoint
+        frames.append(summary)
+    combined = pd.concat(frames, ignore_index=True)
+    categories = tuple(
+        (condition, endpoint)
+        for condition in covariance_condition_order()
+        for endpoint in ("path", "final")
+    )
+    positions = dict(zip(categories, (0, 1, 3, 4), strict=True))
+    combined["position"] = [
+        positions[(condition, endpoint)]
+        for condition, endpoint in zip(
+            combined["evaluation_condition"], combined["endpoint"], strict=True
+        )
+    ]
+    combined = combined.sort_values("position")
+    if len(combined) != len(categories):
+        raise ValueError("raster covariance panel has incomplete endpoint coverage")
+    axis.errorbar(
+        combined["position"],
+        combined["metric_mean"],
+        yerr=combined["metric_seed_std"].fillna(0.0),
+        color="#555555",
+        marker="D",
+        linestyle="-",
+        capsize=2,
+    )
+    configure_covariance_category_axis(axis, categories, positions)
+    axis.set_ylabel("Relative raster-action residual")
+    axis.set_title("Raster-action floor (separate)")
+    upper = combined["metric_mean"] + combined["metric_seed_std"].fillna(0.0)
+    set_nonnegative_limits(axis, upper)
+
+
+def configure_covariance_category_axis(
+    axis: Axes,
+    categories: tuple[tuple[str, str], ...],
+    positions: dict[tuple[str, str], int],
+) -> None:
+    """Label path/final endpoints within two uncluttered condition groups."""
+
+    axis.set_xticks(
+        [positions[category] for category in categories],
+        ["Path" if endpoint == "path" else "Final" for _condition, endpoint in categories],
+    )
+    for condition in covariance_condition_order():
+        group_positions = [positions[(condition, endpoint)] for endpoint in ("path", "final")]
+        axis.text(
+            float(np.mean(group_positions)),
+            -0.16,
+            vision_condition_short_label(condition),
+            transform=axis.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            fontsize=8,
+            weight="bold",
+        )
+    axis.axvline(2.0, color="#D9D9D9", linewidth=0.8)
+    axis.set_xlim(-0.35, 4.35)
+
+
 def validate_link_diagnostics(records: pd.DataFrame) -> None:
     """Reject incomplete encoder diagnostics before creating any output files."""
 
@@ -535,7 +1026,7 @@ def diagnostic_regime_column(records: pd.DataFrame) -> str:
 
 
 def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
-    """Select comparable training-support and velocity-extrapolation records."""
+    """Select comparable training-support and magnitude-extrapolation records."""
 
     regime_column = diagnostic_regime_column(records)
     raw_values = records[regime_column].dropna().astype(str).unique().tolist()
@@ -549,8 +1040,8 @@ def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
         normalized,
         (
             "mnist_extrapolation",
-            "velocity_extrapolation",
-            "joint_ood",
+            "magnitude_extrapolation",
+            "odd_magnitude_extrapolation",
             "extrapolation",
             "extrap",
         ),
@@ -568,12 +1059,12 @@ def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
         {train_value: "train", extrapolation_value: "extrapolation"}
     )
     extrapolation_label = (
-        "Joint OOD"
-        if normalize_regime(extrapolation_value) == "joint_ood"
-        else "Extrapolated velocity"
+        "Odd path, extrapolated magnitudes"
+        if normalize_regime(extrapolation_value) == "odd_magnitude_extrapolation"
+        else "Extrapolated magnitudes"
     )
     selected["_plot_label"] = selected[regime_column].map(
-        {train_value: "Training velocity", extrapolation_value: extrapolation_label}
+        {train_value: "Training magnitudes", extrapolation_value: extrapolation_label}
     )
     selected["primitive"] = selected["primitive"].astype(str).str.lower()
     return selected
@@ -1023,28 +1514,29 @@ def plot_link_tiers(axis: Axes, records: pd.DataFrame, title: str) -> None:
 def plot_per_digit(axis: Axes, records: pd.DataFrame, title: str) -> None:
     """Plot primary errors by MNIST label to expose digit-specific failures."""
 
-    required = {"digit_label", "method", "final_landmark_rmse"}
+    required = {"seed", "digit_label", "method", "final_landmark_rmse"}
     if records.empty or not required.issubset(records.columns):
         unavailable(axis, "Per-digit primary errors unavailable")
         axis.set_title(title)
         return
-    means = (
-        records.groupby(["digit_label", "method"], observed=True)["final_landmark_rmse"]
-        .mean()
-        .reset_index()
+    summary = seed_balanced_metric_summary(
+        records,
+        group_columns=("digit_label", "method"),
+        metric="final_landmark_rmse",
     )
-    preferred = ("lie_scan", "bch2", "factorized", "lie_additive")
-    methods = [method for method in preferred if method in set(means["method"])]
+    methods = ordered_methods(summary["method"])
     for method in methods:
-        method_rows = means.loc[means["method"] == method].sort_values("digit_label")
+        method_rows = summary.loc[summary["method"] == method].sort_values("digit_label")
         label, color, marker, linestyle = style_for(method)
-        axis.plot(
+        axis.errorbar(
             method_rows["digit_label"],
-            method_rows["final_landmark_rmse"],
+            method_rows["metric_mean"],
+            yerr=method_rows["metric_seed_std"].fillna(0.0),
             label=label,
             color=color,
             marker=marker,
             linestyle=linestyle,
+            capsize=1.5,
         )
     axis.set_xticks(range(10))
     axis.set_xlabel("MNIST digit")
@@ -1250,6 +1742,49 @@ def set_nonnegative_limits(axis: Axes, values: pd.Series) -> None:
     axis.set_ylim(bottom=0.0, top=1.25 * maximum if maximum > 0.0 else 1.0)
 
 
+def seed_balanced_metric_summary(
+    records: pd.DataFrame,
+    *,
+    group_columns: tuple[str, ...],
+    metric: str,
+) -> pd.DataFrame:
+    """Average within each seed first, then give every seed equal weight."""
+
+    required = {"seed", metric, *group_columns}
+    missing = required - set(records.columns)
+    if missing:
+        raise ValueError(f"seed-balanced summary is missing columns: {sorted(missing)}")
+    seed_means = (
+        records.groupby([*group_columns, "seed"], observed=True)[metric]
+        .mean()
+        .reset_index()
+    )
+    return (
+        seed_means.groupby(list(group_columns), observed=True)[metric]
+        .agg(metric_mean="mean", metric_seed_std="std", seed_count="count")
+        .reset_index()
+    )
+
+
+def require_exact_values(
+    records: pd.DataFrame,
+    column: str,
+    expected: tuple[str, ...],
+    context: str,
+) -> None:
+    """Fail closed when a supposedly complete supplemental facet is absent or unexpected."""
+
+    if column not in records:
+        raise ValueError(f"{context} table is missing {column!r}")
+    actual = set(records[column].dropna().astype(str))
+    expected_set = set(expected)
+    if actual != expected_set:
+        raise ValueError(
+            f"{context} mismatch: missing={sorted(expected_set - actual)}, "
+            f"unexpected={sorted(actual - expected_set)}"
+        )
+
+
 def filter_rows(records: pd.DataFrame, **conditions: object) -> pd.DataFrame:
     """Filter a table, returning an empty frame when a requested column is absent."""
 
@@ -1365,7 +1900,9 @@ def unavailable(axis: Axes, message: str) -> None:
 def add_panel_labels(axes: np.ndarray[Any, Any]) -> None:
     """Label panels in reading order."""
 
-    for label, axis in zip("abcd", axes.flat, strict=True):
+    flattened = list(axes.flat)
+    labels = [chr(ord("a") + index) for index in range(len(flattened))]
+    for label, axis in zip(labels, flattened, strict=True):
         axis.text(
             -0.02,
             1.08,
