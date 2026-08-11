@@ -33,9 +33,7 @@
 \newcommand{\Log}{\operatorname{Log}}
 \newcommand{\BCH}{\operatorname{BCH}}
 \newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
-\newcommand{\pending}[1]{\textcolor{red!70!black}{\textbf{[PENDING: #1]}}}
-
-\title{Lie-Scan: Parallel Ordered Group Integration with Learned Visual Links}
+\title{Lie-Scan: Parallel Ordered Group Integration for Noncommuting Motions}
 \author{Ihor Kendiukhov}
 \date{August 2026}
 
@@ -45,12 +43,11 @@
 \begin{abstract}
 Ordered products of relative rigid motions are standard in robotics, yet learned sequence pipelines
 can obscure whether an observed error comes from local motion estimates, temporal aggregation, or
-image resampling.  We study this boundary in planar image-pose tracking with time-indexed links in
-the rigid-motion group $\SE(2)$.  The links compose with an associative, noncommutative temporal
+image resampling.  We study time-indexed links in the planar rigid-motion group $\SE(2)$.  The
+links compose with an associative, noncommutative temporal
 operator, so an ordered parallel prefix scan returns every pose with logarithmic dependency depth
 when a complete segment is available.  We state the standard two-endpoint group-chain identity under
-independently changing coordinate frames and use it to define implementation and learned-encoder
-covariance audits.  As an unevaluated formal extension, we also derive an affine-composition monoid
+independently changing coordinate frames.  As an unevaluated formal extension, we also derive an affine-composition monoid
 for scan-parallel hidden states.  These guarantees are conditional on supplied links, or on
 estimates that themselves obey the two-endpoint law; they do not make image interpolation or a
 learned motion encoder exactly equivariant.  An exact finite-group control and floating-point audits
@@ -63,10 +60,11 @@ $(2.818\pm0.074)\times10^{-7}$ landmark RMSE (mean $\pm$ standard deviation over
 compared with $0.1796\pm0.0054$ for the strongest non-exact comparator, BCH-2; the paired
 \method-minus-BCH-2 difference is $-0.1796$ with a descriptive 95\% hierarchical-bootstrap interval
 of $[-0.1861,-0.1737]$.  Commuting controls erase this structural advantage, as they should.
-\pending{Insert the prespecified MNIST learned-link finding after the final visual run.}
-Our intended empirical conclusion is deliberately conditional: ordered integration exactly realizes
-the product of its input links, while target-pose error can still be dominated---or partly offset---by
-link bias, visibility, and resampling.
+A prespecified MNIST encoder calibration stopped the visual experiment before official-test
+sequence evaluation: after one disclosed, one-shot training-horizon amendment, 21 of 22 gates
+passed, but translation error at edge positions was 3.378 times its central-position value, above
+the frozen limit of 2.  The reported evidence therefore supports only the exact-link structural
+claim; generalization with learned visual links remains unresolved.
 \end{abstract}
 
 \section{Introduction}
@@ -95,10 +93,10 @@ Our answer is \method, a group-valued integration operator with state update
 where $a_t$ transports the pose from time $t-1$ to time $t$.  The integrator is structurally simple:
 associativity of group multiplication is enough to evaluate all prefixes by a parallel scan
 \cite{ladner1980prefix,blelloch1990prefix,hillis1986data}.  Neither the pose-chain product nor the
-scan algorithm is new.  We use them as a controlled interface between a causal adjacent-image link
-estimator and explicit tests of composition, learned-link covariance, and rasterization.
+scan algorithm is new.  We use them as a controlled interface for separating exact composition from
+approximation, perception, rasterization, and implementation effects.
 
-The paper tests three claims, stated so that each can fail independently.
+The paper evaluates two claims and one gated extension, stated so that each can fail independently.
 \begin{enumerate}[leftmargin=*,itemsep=2pt]
     \item \textbf{Algebra.} Ordered group composition is associative and parallel scannable.  When
     supplied links obey the standard two-endpoint frame law, their prefixes obey the corresponding
@@ -109,12 +107,11 @@ The paper tests three claims, stated so that each can fail independently.
     should retain only floating-point error on unseen orders, velocities, and lengths.  Additive
     and factorized approximations should incur larger errors when rotation--translation
     commutators are material, although error size also depends on step magnitudes and path length.
-    \item \textbf{Learned links.} Given the \emph{same} local links estimated from adjacent MNIST
-    frames, ordered composition should usually add less trajectory error than factorized or
-    Lie-additive aggregation on the prespecified path families.  Approximation can nevertheless
-    cancel link bias, so exact input-link composition need not minimize target-pose error.  This
-    claim does not assert that the encoder is equivariant or that pose is always identifiable from
-    an image pair.
+    \item \textbf{Gated visual extension.} A shared adjacent-frame MNIST encoder must first pass
+    frozen learning, cross-talk, visibility, saturation, convergence, and position-robustness gates.
+    Only after a pass may the planned shared-link sequence comparison test whether exact composition
+    improves target-pose error.  The final calibration fails one position gate, so the downstream
+    visual hypothesis is not tested.
 \end{enumerate}
 
 We designed the evaluation to expose common shortcuts.  The primary synthetic split partitions all
@@ -122,41 +119,34 @@ $6!$ permutations of six inverse-paired motion primitives by permutation parity.
 template sets have identical primitive multisets, token counts at every position, and aggregate
 contiguous $n$-gram counts through the frozen local cutoff $n=4$.  An exact
 $C_4\ltimes\mathbb Z_N^2$ image-permutation control distinguishes
-algebraic equality from bilinear resampling error.  Oracle-link and learned-link tiers distinguish
-composition from perception.  Finally, all comparisons are paired on the same sequences and link
-estimates.
+algebraic equality from bilinear resampling error.  All completed synthetic comparisons are paired
+on the same sequences and links.  A fail-closed calibration rule prevents a weak visual encoder
+from turning an aggregation study into an uninterpretable end-to-end comparison.
 
 \paragraph{Scope and novelty.}
 Group-valued scans already appear in MapFormer and recent geometric-dynamics models
 \cite{rambaud2025mapformer,lee2026liekoopman,park2026eulerpoincare,kim2025paps}.  We therefore do
 not claim the first Lie-group scan, the first noncommutative scan, a new pose-chain identity, or a
-general replacement for FERNN.  The contribution is a controlled study in which every aggregator
-shares the same links, learned-encoder covariance is measured directly, and latent composition is
-kept separate from an off-pipeline raster stress test.  The standard group-chain lemma below fixes
+general replacement for FERNN.  The contribution is a controlled exact-link study in which every
+aggregator shares the same links, together with an explicit failed visual-feasibility gate and a
+separate off-pipeline raster stress test.  The standard group-chain lemma below fixes
 the convention and defines the covariance audit; it is not presented as a new group-theoretic
 result.  The affine construction is a formal extension, included to delimit the class of hidden-state
 updates that the same scan can represent; it is not part of the empirical claims.
 
-Figure~\ref{fig:overview} shows the two experimental tiers.  The oracle tier supplies the true link
-$a_t$; the learned tier replaces it with $\hat a_t$ from one shared adjacent-frame encoder.  The
-aggregator is the only component changed across a paired comparison.
+Figure~\ref{fig:overview} shows the intended boundary.  The completed experiment supplies the true
+link $a_t$.  The proposed visual branch would replace it with $\hat a_t$ from one shared
+adjacent-frame encoder, but the encoder did not pass its pre-evaluation gate.
 
 \begin{figure}[H]
 \centering
-\fbox{\begin{minipage}{0.94\linewidth}
-\centering
-Adjacent observations $(x_{t-1},x_t)$
-$\longrightarrow$ shared link encoder
-$\longrightarrow \hat a_t\in\SE(2)$\\[5pt]
-$\hat a_{1:T}$
-$\longrightarrow$ ordered group prefix scan
-$\longrightarrow$ poses $\hat p_{1:T}$\\[5pt]
-Oracle tier: bypass the encoder and set $\hat a_t=a_t$.\qquad
-Learned tier: freeze one encoder and share its $\hat a_t$ across every aggregator.
-\end{minipage}}
-\caption{\method separates local motion perception from ordered temporal aggregation.  Shared-input
-contrasts diagnose the link encoder, aggregator, and raster action without assuming that their
-effects add or uniquely explain the total target-pose error.}
+\IfFileExists{figures/architecture.pdf}{%
+\includegraphics[width=\linewidth]{figures/architecture.pdf}%
+}{\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}}
+\caption{Intended \method pipeline and exactness boundary.  Ordered group composition is exact in
+real arithmetic once valid links are supplied.  Link estimation and image readout are separate,
+inexact interfaces.  The completed synthetic study enters at the supplied-link box; the visual
+branch stopped at encoder calibration.}
 \label{fig:overview}
 \end{figure}
 
@@ -397,8 +387,9 @@ Together with $x'_t=\rho_X(q_t)x_t$, joint equivariance of $\Phi$ gives the resu
 The lemma and proposition are conditional in a practically important sense.  Oracle links satisfy the
 transformation law by construction.  An image-pair encoder need not: textureless inputs, symmetric
 digits, cropping, and interpolation can make the relative motion ambiguous or biased.  We report
-oracle- and learned-link results separately rather than transferring the algebraic guarantee to the
-encoder.
+only supplied-link results after the learned encoder fails calibration; a future visual evaluation
+must report oracle- and learned-link tiers separately rather than transfer the algebraic guarantee
+to the encoder.
 
 \subsection{Formal extension: an affine hidden-state operator}
 
@@ -467,7 +458,8 @@ Nonlinear maps can be applied between stacked affine scan layers, as in parallel
 with $\rho_H$; an arbitrary coordinatewise nonlinearity need not do so for a general representation.
 We do not claim that an arbitrary nonlinear RNN can be collapsed into
 Eq.~\eqref{eq:affine-compose}.  This extension is implemented and covered by algebraic tests, but
-none of the reported synthetic, MNIST, or timing experiments evaluates an affine hidden-state model.
+none of the reported synthetic, calibration, or timing experiments evaluates an affine hidden-state
+model.
 
 \subsection{Parallel evaluation}
 
@@ -575,8 +567,8 @@ The main claims, splits, endpoints, and decision rule were frozen before inspect
 outcome tables.  Debug runs could select implementation details and training budgets, but their
 seeds are excluded from the reported three-seed summaries.  This does not make every underlying
 dataset pristine: transformed official-test MNIST examples were viewed during debugging, as
-disclosed below.  Protocol amendments record the reason and what had been seen.  All final runs use
-seeds 11, 23, and 47.
+disclosed below.  Protocol amendments record the reason and what had been seen.  Final synthetic
+runs use seeds 11, 23, and 47; the separate visual calibration uses the disjoint seeds 903 and 904.
 
 \subsection{Synthetic pose integration}
 
@@ -634,102 +626,59 @@ endpoints are wrapped angle error, Euclidean translation error, path-mean landma
 remaining conditions.  Rotation and translation components are always reported beside the joint
 landmark endpoint, together with the landmark-radius sensitivity defined below.
 
-\subsection{MNIST planar image-pose tracking}
+\subsection{Gated MNIST visual extension}
+\label{sec:visual-gate}
 
-MNIST provides a familiar image source with a fixed official train/test split
-\cite{lecun1998mnist}.  Each $28\times28$ digit is centered in a $64\times64$ canvas.  Image-grid
-coordinates span $[-1,1]^2$, with $x$ rightward and $y$ upward; under
-\texttt{align\_corners=False}, one pixel is $2/64=0.03125$ normalized units.  Throughout this
-section, ``velocity'' means a per-step rotation or translation magnitude under the convention
-$\Delta t=1$, not an independently measured continuous-time derivative.  The experiment applies
-active planar object motions on a fixed canvas; it is not a conventional camera-odometry benchmark.
+We planned a rotating-and-translating MNIST extension, but required its adjacent-frame link encoder
+to pass a frozen feasibility gate before any official-test sequence evaluation.  MNIST has fixed
+official train and test partitions \cite{lecun1998mnist}.  For both reported calibration runs, the
+data loader instantiated only the official training partition, divided once into 50,000 training
+and 10,000 validation images.  The official test partition was not instantiated.  Each
+$28\times28$ digit was centered in a $64\times64$ canvas whose coordinates span $[-1,1]^2$; one
+pixel therefore has width $2/64=0.03125$ under \texttt{align\_corners=False}.  Spatial transformers
+provide the differentiable bilinear resampling mechanism \cite{jaderberg2015stn}; they do not make
+the raster action an exact representation.
 
-A shared convolutional encoder receives the previous frame, following frame, and their signed
-difference as three channels and predicts one relative $\SE(2)$ link.  Its stride-2 convolutional
-widths are 24, 48, and 64, followed by adaptive $4\times4$ pooling and a 64-unit multilayer
-perceptron.  Hyperbolic-tangent outputs bound angle by $\pi$ and each translation coordinate by
-0.25.  The supervised pair loss is the sum of squared wrapped-angle error divided by
-$(12^\circ)^2$ and squared translation error divided by $0.08^2$.  Each training pair contains one
-primitive link: with probability $1/2$ it is a pure rotation with uniformly sampled sign, and
-otherwise it is a pure translation with uniformly sampled direction.  Training uses 30,000 freshly
-sampled pairs per epoch from 50,000 official-training images.  Early stopping uses a fixed set of
-5,000 pairs sampled from a disjoint validation partition of 10,000 official-training images; final
-sequences use only official test images.  Official-test images were never used for
-gradient training or early stopping.  However, transformed official-test examples from debug seeds
-901 and 902 were inspected and informed protocol amendments; the exact debug image indices cannot
-be reconstructed.  The final MNIST results are therefore prespecified post-amendment
-development-set evidence, not a strictly untouched confirmatory benchmark.  Spatial transformers provide the standard
-differentiable resampling mechanism \cite{jaderberg2015stn}; they do not make discrete
-interpolation an exact group action.
+The pair encoder receives the preceding frame, following frame, and their signed difference as
+three channels.  Three stride-2 convolutional stages of widths 24, 48, and 64 feed adaptive
+$4\times4$ pooling and a 64-unit multilayer perceptron.  Hyperbolic-tangent outputs bound angle by
+$\pi$ and each translation coordinate by 0.25.  Its supervised loss is squared wrapped-angle error
+divided by $(12^\circ)^2$ plus squared translation error divided by $0.08^2$.  Each pair contains a
+single primitive: a pure rotation with uniformly sampled sign or a pure translation with uniformly
+sampled direction, with equal probability.  Rotation magnitudes are uniform on
+$[4^\circ,12^\circ]$, translation magnitudes on $[0.03,0.08]$, starting angles on
+$[-\pi,\pi]$, and starting translation coordinates on $[-0.45,0.45]$.  Adam uses learning rate
+$10^{-3}$, batch size 128, zero weight decay, and patience 6.  Every epoch draws 30,000 training
+pairs; early stopping uses a fixed 5,000-pair validation set, and the minimum-validation-loss
+checkpoint is restored.
 
-Training-pair rotations have magnitudes drawn continuously from $[4^\circ,12^\circ]$ and
-translations drawn continuously from $[0.03,0.08]$.  All links left-multiply the canvas pose, so a
-rotation is about the fixed canvas origin rather than the digit's current center.  Pair starting
-translations cover $[-0.45,0.45]^2$, which contains the observed
-support of the prespecified sampled length-24 trajectories; this is not a claim about every
-combinatorially reachable path.  Starting angles are uniform on $[-\pi,\pi]$ and starting translation
-coordinates are uniform over the stated squares.  Training-pair translation directions are uniform
-on $[-\pi,\pi]$; sequence programs instead use the signed $x$- and $y$-axis primitives in
-Eq.~\eqref{eq:primitives}.  Sequence tests start in $[-0.10,0.10]^2$.  Interior-magnitude probes use
-rotations $6^\circ$ or $10^\circ$ and translations $0.04$ or $0.07$; these values lie inside the
-continuous pair-training support and are not encoder OOD.  Magnitude extrapolation uses rotations
-$16^\circ$, $20^\circ$, or $24^\circ$ and translations $0.10$, $0.13$, or $0.16$.  Each encoder seed is trained
-independently with Adam, zero weight decay, batch size 128, learning rate $10^{-3}$, at most 40
-epochs, and patience 6; the minimum-validation-loss checkpoint is restored.
+The gate evaluates 2,048 held-out diagnostic pairs for each primitive.  ``Main normalized MSE'' is
+the error in the coordinate that should move---angle for a rotation and translation for a
+translation---scaled by the same fixed loss scale as training.  ``Cross-talk'' is error in the
+coordinate that should remain zero.  Central examples have initial translation radius at most
+0.20; edge examples have radius at least 0.45.  The 22 deterministic checks require finite values,
+checkpoint/history agreement, adequate regional counts, primitive error at most 0.75 of the
+identity predictor, normalized cross-talk at most 0.1, correct motion direction, balanced loss
+scales, sufficient retained foreground, negligible output saturation, acceptable validation loss,
+and, separately for rotation and translation, edge error below the identity predictor and no more
+than twice central error.  These are engineering acceptance thresholds, not population confidence
+statements.
 
-Programs reuse the parity construction and include in-support even, odd-order path, interior-
-magnitude, odd-interior path, magnitude-extrapolation, odd-magnitude-extrapolation, adjacent-swap,
-commutator, and commuting-control conditions at compatible horizons through 24.  Because the encoder
-is trained on independent pairs and the analytic aggregators are not trained, ``odd-order path''
-names a path family rather than an order-OOD split for a visual sequence learner.  Every
-condition--horizon cell contains 500 sequences per encoder seed.  Cumulative target poses are computed in
-float64, then cast to the float32 image dtype for direct rendering from the original padded digit;
-the preceding rasterized frame is never warped recursively.  Every aggregator receives the same
-frozen encoder outputs on a given sequence.  The initial pose is supplied to all methods, so the task
-is oracle-initialized visual pose tracking, not camera egomotion or global relocalization.  The visual
-comparison changes only the analytic aggregator:
-ordered scan, serial product, factorized flows, Lie-additive, or BCH-2.  The generic GRU, learned
-composer, and independent-flow GRU are synthetic-only comparisons.
-\pending{Before its first run, specify the order-aware learned visual aggregator, training-image
-partition, sequence and frozen-link generation, selection grid, parameter count, and role in the
-decision rule; then add it to this shared-link comparison.}
+Calibration seed 903 used the initially frozen 40-epoch maximum.  It failed two checks: training was
+still improving at the cap, and the translation edge/central ratio was 2.700.  Before any
+official-test sequence run, we made one disclosed amendment motivated only by the first failure:
+increase the maximum to 80 epochs while keeping the architecture, data, loss, patience, all 22
+thresholds, and downstream protocol unchanged.  The amendment prescribed one fresh, disjoint seed
+(904) and required the visual study to stop after another no-go, with no further seeds or threshold
+changes.  Seed 904 stopped after 47 epochs; epoch 41 had the lowest validation loss, 0.008006.
 
-The primary MNIST endpoint is the mean final-step per-sequence eight-landmark RMS error on
-odd-magnitude-extrapolation, length-24 programs.  Secondary endpoints include path landmark RMS
-error, wrapped angle error,
-translation error, frame mean-squared error, foreground intersection-over-union, digit-stratified
-errors, and link error stratified by absolute position and retained foreground.  Symmetric digits
-can make rotation intrinsically ambiguous; per-digit reporting prevents this from being hidden by
-an overall average.  Retained foreground is the rendered frame's summed intensity divided by that
-of its untransformed padded source.
-
-\subsection{Learned-encoder covariance diagnostic}
-\label{sec:encoder-covariance}
-
-Before the final MNIST run, we froze a direct development-set test of whether the shared pair
-encoder approximately follows Eq.~\eqref{eq:gauge-law}.  It uses 500 sequences per encoder seed in
-each of two conditions: in-support even paths at length 12 and odd-magnitude-extrapolation paths at
-length 24.  For every node $t=0,\ldots,T$, an independent frame change $q_t$ has angle sampled
-uniformly from $[-4^\circ,4^\circ]$ and each normalized translation coordinate sampled independently
-from $[-0.02,0.02]$.  If $p_t$ is the original absolute pose, the counterfactual frame is rendered
-once from the padded source digit at $q_tp_t$; no counterfactual frame is generated recursively.
-
-The frozen encoder is applied separately to original adjacent pairs and to counterfactual adjacent
-pairs, producing $\hat a_t$ and $\hat a'_t$.  The local covariance discrepancy compares
-$\hat a'_t$ with $q_t\hat a_tq_{t-1}^{-1}$.  The prefix discrepancy compares
-$\hat P'_t=\hat a'_t\cdots\hat a'_1$ with $q_t\hat P_tq_0^{-1}$, where
-$\hat P_t=\hat a_t\cdots\hat a_1$.  An oracle-link tier substitutes the true links and measures the
-floating-point floor.  For both tiers, we record path-mean and final wrapped-angle, translation, and
-unit-radius landmark discrepancies.  These are covariance diagnostics, not components that are
-assumed to add to the primary tracking error.
-
-A separate raster stress test compares the direct counterfactual rendering at $q_tp_t$ with one
-bilinear rewarp by $q_t$ of the already rendered original frame.  It reports path and final pixel
-MSE and target-normalized $\ell_2$ residual for $t=1,\ldots,T$.  This single-rewarp comparison is not
-part of sequence generation---all primary frames are rendered directly---and is never labeled latent
-equivariance error.  Because transformed official-test examples had already been inspected during
-debugging, all learned-covariance results are descriptive development-set diagnostics rather than an
-untouched confirmatory endpoint.
+Had calibration passed, the frozen sequence protocol would have trained encoders and order-aware
+comparators at seeds 11, 23, and 47, shared each encoder's local links across all aggregators, and
+evaluated the condition matrix in Appendix~\ref{app:conditions}.  It also specified a dynamic-frame
+encoder-covariance diagnostic based on Eq.~\eqref{eq:gauge-law}.  Neither that diagnostic nor any
+official-test visual sequence comparison was run.  Earlier exploratory debug seeds 901 and 902 had
+displayed transformed official-test examples and did not retain their exact indices; we disclose
+that exposure even though no result from those runs and no official-test metric appears here.
 
 \subsection{Metrics and statistical analysis}
 
@@ -751,11 +700,12 @@ the rotation--translation cross term vanishes and
 The primary convention sets $r=1$ in the translation coordinates of each experiment.  This is a
 declared scale convention, not an intrinsic metric on $\SE(2)$.  We therefore always report
 $e_R$ in radians and $e_u$ in translation units, and recompute $e_L$ at
-$r\in\{0.25,0.5,1.0\}$ as a sensitivity analysis.  Image metrics are mean-squared error (MSE) and
-foreground intersection-over-union (IoU) at threshold 0.5.
+$r\in\{0.25,0.5,1.0\}$ as a sensitivity analysis.  The unexecuted visual protocol additionally
+specified image mean-squared error and foreground intersection-over-union at threshold 0.5; no
+value of either metric is reported.
 
-Comparisons are paired by sequence and, in the learned tier, by encoder outputs.  We report every
-seed and the mean and standard deviation across the three seed clusters.  For each primary
+Synthetic comparisons are paired by sequence.  We report every seed and the mean and standard
+deviation across the three seed clusters.  For each primary
 comparison, the effect is the within-sequence difference
 $\Delta=e_{\text{Lie-Scan}}-e_{\text{baseline}}$; negative values favor \method.  Its interval uses
 2,000 replicates of a paired
@@ -764,9 +714,9 @@ replacement and then resamples paired sequence indices within each selected clus
 three clusters, the reported 95\% bootstrap intervals are descriptive summaries of this finite
 hierarchy, not confidence guarantees for a population of training runs, architectures, or tasks.
 Seed-level means and their across-seed standard deviation are reported separately from these
-intervals.  The current analytic learned-link claim is considered supported only if \method improves
-the primary endpoint over both factorized and Lie-additive aggregation for all three encoder seeds.
-P-values are not used as a substitute for raw effects and intervals.
+intervals.  The single-seed calibration is reported as a deterministic pass/fail against its frozen
+thresholds; no interval is attached to it.  P-values are not used as a substitute for raw effects
+and intervals.
 
 \subsection{Algebra, rasterization, and systems audits}
 
@@ -774,9 +724,9 @@ We compare serial and parallel prefixes on random float32 and float64 paths thro
 including gradient agreement.  Random dynamic frames test Eq.~\eqref{eq:gauge-prefix}.  An exact
 finite control uses $C_4\ltimes\mathbb Z_{31}^2$, whose quarter rotations and modular translations
 are integer group operations and pixel permutations.  A separate continuous-image test compares
-one composed warp with two successive bilinear warps.  This off-pipeline stress test establishes only
-that bilinear resampling is not a representation; primary MNIST sequences never use successive
-warps.  Finally, matched pose-only $\SE(2)$ scan and
+one composed warp with two successive bilinear warps.  This off-pipeline stress test uses
+procedural asymmetric images and establishes only that bilinear resampling is not a representation;
+it is not a result from the stopped MNIST sequence protocol.  Finally, matched pose-only $\SE(2)$ scan and
 loop workloads are timed in eager PyTorch on the MPS device, with synchronization, input generation
 excluded, 3 warm-ups, and 20 recorded blocks for each condition.  The timed region contains neither
 the image encoder nor the formal affine extension.  Peak memory was not measured, so we make no
@@ -787,9 +737,9 @@ memory-efficiency claim.
 Each run stores the resolved configuration, seed, command, software versions, device, Git revision,
 dirty-tree status, and wall time.  Raw outputs are per-sequence tables; summary tables and figures
 are derived from them.  An inventory records file sizes and Secure Hash Algorithm 256-bit
-(SHA-256) digests.  Final evaluation records are never used for early stopping, and official-test
-images receive no gradient updates; the MNIST development leakage is disclosed above rather than
-hidden by a seed change.  Accelerator-assigned wall time is appended to
+(SHA-256) digests.  Synthetic final-evaluation records are never used for early stopping.  The two
+reported MNIST calibrations load only official-training images, and the earlier debug exposure is
+disclosed above rather than hidden by a seed change.  Accelerator-assigned wall time is appended to
 a single ledger and capped below 24 hours.  The reported audit environment is Python 3.12.9,
 eager PyTorch 2.13.0, and Apple's Metal Performance Shaders (MPS) backend on an Apple M2 Pro with a
 16-core GPU and arm64 macOS.  These
@@ -840,7 +790,7 @@ pixel MAE is 0.001798 and mean pixel MSE is 0.0002893.  The relative number is l
 sparse audit pattern has a small norm, while the raw averages are diluted by background pixels;
 reporting both prevents either normalization from controlling the narrative.  This result directly
 rules out describing bilinear rasterization as an exact representation of continuous $\SE(2)$.  It
-does not measure accumulated blur in the primary MNIST pipeline, which renders each frame directly.
+does not measure MNIST encoder performance or accumulated blur in a visual sequence pipeline.
 
 \subsection{Reference implementation timing}
 
@@ -966,42 +916,62 @@ duplicates \method algebraically, with only floating-point reduction-order diffe
 \label{fig:synthetic}
 \end{figure}
 
-\subsection{Learned links on MNIST}
+\subsection{MNIST calibration no-go}
 
-\pending{Replace this paragraph with the final MNIST result.  Begin with validation-pair and
-sequence-local encoder errors, then the primary odd-magnitude-extrapolation length-24 landmark
-result for every seed.  State explicitly whether Lie-Scan beats both prespecified additive
-comparators for all three seeds, and include the order-aware learned comparator only after its
-protocol is frozen.  Report oracle/shared-link, learned-covariance, raster, position, visibility, and
-per-digit diagnostic contrasts without treating them as additive components; report rotation and
-translation components, landmark-radius sensitivity, and failures prominently.}
+The one-shot seed-904 calibration passed 21 of 22 frozen checks but failed the translation
+edge-position degradation check (Table~\ref{tab:calibration}).  Translation main normalized MSE was
+0.003292 on the 301 central examples and 0.011119 on the 445 edge examples, a ratio of 3.3776 against
+the maximum allowed ratio of 2.  This is not a failure to beat a trivial predictor: edge MSE was
+far below the identity predictor's 0.49377.  Nor was the encoder generally unable to identify the
+primitive: its overall translation main-MSE ratio to identity was 0.01419, mean direction cosine was
+0.99697, and normalized rotational cross-talk was 0.003723.  Rotation passed the analogous
+position check with edge/central ratio 0.8867.  Retained foreground and output saturation also
+passed.
+
+The longer training horizon resolved the seed-903 convergence failure: seed 904 early-stopped after
+47 epochs, with its minimum validation loss at epoch 41.  It did not resolve the substantive
+position dependence; the translation edge/central ratio increased from 2.700 at seed 903 to 3.378
+at seed 904.  Because seed 904 was the single permitted follow-up, the frozen rule required a no-go.
+We did not train final encoders at seeds 11, 23, and 47, instantiate the official test partition in
+an evidential runner, run the planned covariance diagnostic, or compute any visual sequence
+endpoint.  Consequently, the learned-link generalization hypothesis is unresolved, and no MNIST
+comparison between \method and any aggregation baseline is claimed.
 
 \begin{table}[t]
 \centering
 \small
-\caption{\pending{MNIST primary endpoint: final absolute-pose landmark RMSE on
-odd-magnitude-extrapolation, length-24 sequences using shared frozen estimated links.}}
-\label{tab:mnist-primary}
-\begin{tabular}{lrrrr}
+\caption{Selected seed-904 calibration gates.  Errors are normalized by the fixed training loss
+scales.  Every omitted gate passed; the immutable artifact reports all 22.  Thresholds were frozen
+before this run.}
+\label{tab:calibration}
+\begin{tabular}{p{0.42\linewidth}rrl}
 \toprule
-Method & Encoder 11 & Encoder 23 & Encoder 47 & Mean $\pm$ seed SD \\
+Gate & Value & Required & Result \\
 \midrule
-Lie-Scan & -- & -- & -- & -- \\
-Factorized flows & -- & -- & -- & -- \\
-Lie-additive & -- & -- & -- & -- \\
-BCH-2 & -- & -- & -- & -- \\
+Training still improving at limit & false & false & pass \\
+Translation main MSE / identity MSE & 0.01419 & $\le 0.75$ & pass \\
+Translation direction cosine & 0.99697 & $\ge 0.50$ & pass \\
+Translation cross-talk MSE & 0.003723 & $\le 0.10$ & pass \\
+Translation edge MSE / identity edge MSE & 0.02252 & $<1$ & pass \\
+Translation edge MSE / central MSE & 3.3776 & $\le2$ & \textbf{fail} \\
+Rotation edge MSE / central MSE & 0.8867 & $\le2$ & pass \\
+Minimum / first-percentile retained mass & 0.9832 / 0.9948 & $\ge0.90$ / $\ge0.98$ & pass \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{figure}[t]
 \centering
-\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}
-\caption{\pending{MNIST diagnostic contrasts.  Show oracle-link and learned-link tiers, learned
-covariance and the separate raster stress test, then stratify encoder error by digit, absolute
-position, and retained foreground.  Do not imply additivity.  Captions must define units and the
-descriptive bootstrap interval.}}
-\label{fig:mnist}
+\IfFileExists{figures/calibration_no_go.pdf}{%
+\includegraphics[width=\linewidth]{figures/calibration_no_go.pdf}%
+}{\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}}
+\caption{Final seed-904 encoder calibration.  The training panel marks the selected epoch.  The
+position panel compares central ($\lVert u\rVert\le0.20$) and edge
+($\lVert u\rVert\ge0.45$) main normalized MSE and shows the frozen edge/central limit of 2; only
+translation exceeds it.  Primitive and gate panels provide context rather than independent visual
+sequence results.  Counts are 2,048 diagnostic pairs per primitive; no official-test sequence was
+evaluated.}
+\label{fig:calibration}
 \end{figure}
 
 \section{Discussion}
@@ -1011,9 +981,10 @@ valid group elements and obey the two-endpoint transformation law, ordered compo
 law for every order and length; no training distribution is involved.  The exact finite control
 checks that the implementation realizes the proved identity without roundoff.  Conversely, no lemma
 turns pixels into identifiable links.  The bilinear stress test establishes that its chosen raster
-operator is not an exact group representation, but successive warps are not used to generate the
-primary MNIST sequences.  Learned covariance and position/visibility stratifications are separate,
-non-additive diagnostics of the actual encoder interface.
+operator is not an exact group representation.  The failed calibration gives the complementary
+lesson: an encoder can beat an identity predictor by a wide margin and still violate a positional
+robustness requirement.  Stopping before the downstream benchmark avoids attributing this interface
+failure to temporal aggregation.
 
 The synthetic parity split asks whether a learned aggregator can infer composition rather than exploit token
 frequencies.  It is deliberately stricter than random holdout: every word contains the same six
@@ -1036,8 +1007,9 @@ makes no empirical claim of outperforming the official architecture.
 
 \begin{enumerate}[leftmargin=*,itemsep=3pt]
     \item \textbf{Links are the hard interface.} Exact group composition cannot repair biased,
-    noncovariant, or unidentifiable local estimates.  Ambiguity is especially relevant for nearly
-    symmetric digits and low-foreground frames.
+    noncovariant, or unidentifiable local estimates.  The MNIST calibration exposed position
+    sensitivity before the sequence comparison; it does not identify which architectural change
+    would fix it.
     \item \textbf{Discrete images are not a continuous group representation.} Bilinear
     interpolation, zero padding, cropping, and finite support break exact composition.  A larger
     canvas reduces clipping but does not remove resampling error.
@@ -1046,9 +1018,10 @@ makes no empirical claim of outperforming the official architecture.
     underlying continuous trajectory.  Rapidly varying within-step velocity requires a Lie integrator such as Magnus or
     Runge--Kutta--Munthe-Kaas methods
     \cite{blanes2009magnus,munthekaas1998rungekutta}; it is outside the claim.
-    \item \textbf{The empirical domain is small.} $\SE(2)$ pose integration and transformed MNIST
-    isolate the mechanism, but do not establish performance in cluttered video, occlusion, 3D
-    scenes, camera odometry, or control.  The eight-landmark metric is task agnostic but synthetic.
+    \item \textbf{The empirical domain is small.} The positive result is an exact-link synthetic
+    $\SE(2)$ integration study.  MNIST contributes a negative calibration result, not a visual
+    sequence benchmark.  Neither establishes performance in cluttered video, occlusion, 3D scenes,
+    camera odometry, or control.
     \item \textbf{The affine extension is formal.} Arbitrary nonlinear RNN transitions are not
     closed under a finite-dimensional associative composition, and we do not evaluate the derived
     affine-composition monoid as a learned hidden-state architecture.  Stacking affine scan layers
@@ -1059,9 +1032,11 @@ makes no empirical claim of outperforming the official architecture.
     \item \textbf{No official FERNN reproduction.} The compute budget and distinct input interface
     preclude a faithful head-to-head reproduction.  Any comparison is conceptual or a clearly
     labeled controlled ablation.
-    \item \textbf{Statistical breadth is limited.} Three training seeds expose gross instability
-    but do not estimate every source of variation.  Bootstrap intervals summarize the finite seed
-    hierarchy and should not be interpreted as population guarantees over architectures or tasks.
+    \item \textbf{Statistical breadth is limited.} Three synthetic training seeds expose gross
+    instability but do not estimate every source of variation.  Bootstrap intervals summarize the
+    finite seed hierarchy and should not be interpreted as population guarantees over architectures
+    or tasks.  The final visual calibration is a single predesignated seed and supports only its
+    deterministic gate decision.
 \end{enumerate}
 
 \section{Conclusion}
@@ -1075,7 +1050,8 @@ scannable class of hidden-state recurrences, but is not empirically evaluated he
 With exact synthetic links, ordered composition generalizes across unseen orders, magnitudes, and
 lengths at numerical precision, while BCH-2 is the strongest primary approximation and commuting
 controls confer no structural advantage.
-\pending{Add one sentence stating the final MNIST verdict, including any failed hypothesis.}
+The proposed visual extension did not clear its frozen position-robustness gate, so no official-test
+sequence result was produced and the learned-link hypothesis remains open.
 More realistic applications should preserve the same
 separation: evaluate the motion encoder, group aggregator, and observation action with controlled
 contrasts, without assuming that their effects add or uniquely explain total error.
@@ -1200,7 +1176,8 @@ Commuting controls & rotation-only; translation-only & train nominal & 12, 24, 4
 \centering
 \small
 \setlength{\tabcolsep}{4pt}
-\caption{Prespecified MNIST evaluation axes.  ``In support'' and ``interior'' refer to pair-motion
+\caption{Frozen but unexecuted MNIST evaluation axes.  The encoder calibration no-go stopped the
+study before these official-test conditions were generated.  ``In support'' and ``interior'' refer to pair-motion
 magnitudes; the encoder is trained on independent pairs, so odd/even labels describe paths rather
 than a sequence learner's order split.  Commutator tokens are chronological.  Counts are 500
 sequences per condition--horizon cell and encoder seed.}
@@ -1250,14 +1227,21 @@ metric was inspected are summarized here:
     seeds were separated in the records, and run-local completion manifests, hashes, and checkpoints
     were added.  Two incomplete synthetic launches were stopped before any result table was written;
     their accelerator time remains in the compute ledger.
-    \item The learned-encoder covariance diagnostic in Section~\ref{sec:encoder-covariance} was added
+    \item The planned learned-encoder covariance diagnostic described in
+    Section~\ref{sec:visual-gate} was added
     after an adversarial review observed that the frame law had only been checked with oracle links.
     Its frame-change ranges, conditions, metrics, and development-set status were fixed before any
-    final-seed MNIST model was trained.
+    final-seed MNIST model was trained.  It was not run after calibration failed.
     \item Visual condition labels were changed from OOD/interpolation language to in-support,
     odd-path, interior-magnitude, and magnitude-extrapolation language.  This corrected semantics
     without changing samples or endpoints: the visual encoder is pair-trained and the analytic
     aggregators have no sequence-training order distribution.
+    \item Calibration seed 903 failed the convergence-at-limit and translation position gates.  A
+    one-shot amendment increased only the maximum training horizon from 40 to 80 epochs, retained
+    patience 6 and every other field and threshold, and designated fresh seed 904.  Seed 904 passed
+    convergence but again failed translation position robustness, triggering the prespecified stop
+    with no further seed or threshold changes.  Neither calibration nor any final evidential visual
+    runner instantiated the official test partition.
 \end{enumerate}
 These amendments are methodological provenance, not post-hoc explanations of final outcomes.
 
@@ -1270,7 +1254,8 @@ Before a result is promoted from artifact to manuscript, the following checks ar
     \item regenerate summaries and figures from immutable per-sequence records;
     \item report all prespecified methods and conditions, including commuting controls and failed
     hypotheses;
-    \item report the three encoder seeds separately before any across-seed aggregate;
+    \item report every completed seed separately before any across-seed aggregate, and report a
+    stopped branch as stopped rather than fabricating its planned endpoint;
     \item state units, interval construction, batch size, dtype, device, and timed region;
     \item inventory artifact sizes and SHA-256 hashes; and
     \item sum the accelerator ledger and confirm it remains below 24 hours.
