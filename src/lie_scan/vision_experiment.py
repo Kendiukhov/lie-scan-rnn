@@ -15,8 +15,8 @@ checkpoints, metrics, or other artifacts to disk.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from os import PathLike
 from typing import Any, Literal
 
@@ -24,7 +24,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from lie_scan.groups import compose, from_angle_translation, inverse
+from lie_scan.groups import compose, from_angle_translation, inverse, se2_log
 from lie_scan.metrics import (
     image_mse,
     landmark_rmse,
@@ -33,6 +33,12 @@ from lie_scan.metrics import (
     per_sequence_pose_metrics,
     translation_error,
     wrapped_rotation_error,
+)
+from lie_scan.models import (
+    GRUPoseIntegrator,
+    IndependentFlowGRU,
+    LearnedPoseComposer,
+    trainable_parameter_count,
 )
 from lie_scan.scan import (
     bch2_prefix,
@@ -47,6 +53,7 @@ from lie_scan.synthetic import (
     sample_control_batch,
     sample_repeated_word_batch,
 )
+from lie_scan.synthetic_experiment import LEARNED_METHODS, TrainingConfig, train_model
 from lie_scan.vision import (
     FramePairBatch,
     PairTransitionEncoder,
@@ -63,7 +70,7 @@ SequenceCondition = Literal["even", "odd", "commutator", "rotation", "translatio
 # inside the training intervals, while extrapolation starts beyond their upper endpoints.
 MNIST_VELOCITY_REGIMES: dict[str, VelocityRegime] = {
     "mnist_train": VelocityRegime((4.0, 8.0, 12.0), (0.03, 0.055, 0.08)),
-    "mnist_interpolation": VelocityRegime((6.0, 10.0), (0.04, 0.07)),
+    "mnist_interior": VelocityRegime((6.0, 10.0), (0.04, 0.07)),
     "mnist_extrapolation": VelocityRegime((16.0, 20.0, 24.0), (0.10, 0.13, 0.16)),
 }
 
@@ -168,6 +175,25 @@ class MNISTSplits:
     train: ImagePartition
     validation: ImagePartition
     test: ImagePartition
+
+
+@dataclass(frozen=True)
+class VisualAggregatorData:
+    """Frozen estimated-link train/validation data for visual pose aggregators."""
+
+    training_batches: tuple[SyntheticBatch, ...]
+    validation_batches: tuple[SyntheticBatch, ...]
+    provenance: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class VisualAggregatorSelection:
+    """Validation-selected visual aggregators and their complete tuning records."""
+
+    models: dict[str, nn.Module]
+    selected_configs: dict[str, TrainingConfig]
+    metadata: pd.DataFrame
+    history: pd.DataFrame
 
 
 @dataclass(frozen=True)
@@ -1067,6 +1093,248 @@ def estimate_adjacent_links(
     return torch.cat(estimated_chunks, dim=0)
 
 
+def prepare_visual_aggregator_data(
+    encoder: nn.Module,
+    training_partition: ImagePartition,
+    validation_partition: ImagePartition,
+    *,
+    seed: int,
+    training_sequences: int,
+    validation_sequences: int,
+    sequence_lengths: Sequence[int],
+    render_batch_size: int,
+    encoder_batch_size: int,
+    canvas_size: int,
+    initial_translation_range: tuple[float, float],
+    velocity_regime: VelocityRegime,
+    device: torch.device | str,
+) -> VisualAggregatorData:
+    """Render disjoint official-train splits and encode every adjacent pair exactly once.
+
+    Both supplied partitions must derive from the official MNIST training partition.  The API has
+    no official-test argument, making test-image access during model selection structurally
+    unnecessary.  Each split is balanced exactly over the requested sequence lengths and rendered
+    in deterministic chunks so the retained tensors contain links and targets, not pixel videos.
+    """
+
+    if training_partition.official_partition != "train" or (
+        validation_partition.official_partition != "train"
+    ):
+        raise ValueError("visual aggregator fitting requires the official training partition")
+    training_indices = set(training_partition.base_indices.tolist())
+    validation_indices = set(validation_partition.base_indices.tolist())
+    if training_indices & validation_indices:
+        raise ValueError("visual aggregator train and validation image indices must be disjoint")
+    lengths = tuple(int(length) for length in sequence_lengths)
+    if not lengths or len(set(lengths)) != len(lengths):
+        raise ValueError("sequence_lengths must be nonempty and unique")
+    if any(length <= 0 or length % 6 for length in lengths):
+        raise ValueError("visual aggregator sequence lengths must be positive multiples of six")
+    for name, count in (
+        ("training_sequences", training_sequences),
+        ("validation_sequences", validation_sequences),
+    ):
+        _validate_positive_int(name, count)
+        if count % len(lengths):
+            raise ValueError(f"{name} must split equally over sequence_lengths")
+    _validate_positive_int("render_batch_size", render_batch_size)
+    _validate_positive_int("encoder_batch_size", encoder_batch_size)
+
+    batch_groups: dict[str, list[SyntheticBatch]] = {"train": [], "validation": []}
+    provenance_frames: list[pd.DataFrame] = []
+    split_specs = (
+        ("train", training_partition, 0),
+        ("validation", validation_partition, 1),
+    )
+    per_split_length_count = {
+        "train": training_sequences // len(lengths),
+        "validation": validation_sequences // len(lengths),
+    }
+    for split, partition, split_index in split_specs:
+        count_per_length = per_split_length_count[split]
+        for length_index, length in enumerate(lengths):
+            for chunk_id, start in enumerate(range(0, count_per_length, render_batch_size)):
+                chunk_count = min(render_batch_size, count_per_length - start)
+                chunk_seed = (
+                    seed * 5_000_011 + split_index * 500_009 + length_index * 50_021 + chunk_id
+                )
+                rendered = sample_rendered_sequences(
+                    partition.images,
+                    partition.labels,
+                    condition="even",
+                    batch_size=chunk_count,
+                    num_blocks=length // 6,
+                    velocity_regime="mnist_train",
+                    seed=chunk_seed,
+                    canvas_size=canvas_size,
+                    initial_translation_range=initial_translation_range,
+                    base_indices=partition.base_indices,
+                    velocity_regimes={"mnist_train": velocity_regime},
+                )
+                estimated_links = (
+                    estimate_adjacent_links(
+                        encoder,
+                        rendered.frames,
+                        batch_size=encoder_batch_size,
+                        device=device,
+                    )
+                    .detach()
+                    .cpu()
+                )
+                targets = rendered.target_prefixes.to(dtype=estimated_links.dtype).cpu()
+                batch_groups[split].append(
+                    SyntheticBatch(
+                        token_ids=rendered.token_ids.cpu(),
+                        twists=se2_log(estimated_links),
+                        links=estimated_links,
+                        targets=targets,
+                        rotation_degrees=rendered.rotation_degrees.cpu(),
+                        translation_magnitudes=rendered.translation_magnitudes.cpu(),
+                    )
+                )
+                provenance_frames.append(
+                    pd.DataFrame(
+                        {
+                            "seed": seed,
+                            "split": split,
+                            "official_partition": partition.official_partition,
+                            "sequence_length": length,
+                            "sequence_id": range(start, start + chunk_count),
+                            "chunk_id": chunk_id,
+                            "chunk_seed": chunk_seed,
+                            "base_index": rendered.base_indices.cpu().numpy(),
+                            "digit_label": rendered.digit_labels.cpu().numpy(),
+                            "condition": "even",
+                            "velocity_regime": "mnist_train",
+                            "link_source": "frozen_pair_encoder",
+                            "training_target": "exact_relative_prefix",
+                            "pose_frame": "canvas_world_relative_to_oracle_initial_pose",
+                            "composition_convention": "current_link_left_multiplies_prefix",
+                        }
+                    )
+                )
+    return VisualAggregatorData(
+        training_batches=tuple(batch_groups["train"]),
+        validation_batches=tuple(batch_groups["validation"]),
+        provenance=pd.concat(provenance_frames, ignore_index=True),
+    )
+
+
+def tune_visual_aggregators(
+    *,
+    training_batches: Sequence[SyntheticBatch],
+    validation_batches: Sequence[SyntheticBatch],
+    candidate_configs: Sequence[TrainingConfig],
+    seed: int,
+    device: torch.device | str,
+    dtype: torch.dtype | str,
+) -> VisualAggregatorSelection:
+    """Validation-select the three learned pose integrators on frozen estimated links."""
+
+    candidates = tuple(candidate_configs)
+    if not candidates:
+        raise ValueError("candidate_configs must be nonempty")
+    if not training_batches or not validation_batches:
+        raise ValueError("training_batches and validation_batches must be nonempty")
+    models: dict[str, nn.Module] = {}
+    selected_configs: dict[str, TrainingConfig] = {}
+    metadata_rows: list[dict[str, Any]] = []
+    history_rows: list[dict[str, Any]] = []
+    for model_index, model_name in enumerate(LEARNED_METHODS):
+        candidate_results = []
+        for candidate_index, config in enumerate(candidates):
+            model_seed = (
+                seed * 7_000_027
+                + model_index * 70_001
+                + config.hidden_size * 101
+                + config.num_layers
+            ) % (2**63 - 1)
+            minibatch_seed = (seed * 7_000_027 + model_index * 70_001 + 777) % (2**63 - 1)
+            _seed_module_initialization(model_seed)
+            model = _make_visual_aggregator(model_name, config)
+            fitted = train_model(
+                model,
+                training_batches,
+                validation_batches,
+                config,
+                seed=minibatch_seed,
+                device=device,
+                dtype=dtype,
+            )
+            candidate_results.append(fitted)
+            common = {
+                "seed": seed,
+                "model": model_name,
+                "candidate_index": candidate_index,
+                **asdict(config),
+                "parameter_count": trainable_parameter_count(model),
+                "device": str(device),
+                "dtype": str(dtype).removeprefix("torch."),
+                "model_initialization_seed": model_seed,
+                "minibatch_seed": minibatch_seed,
+                "selection_metric": "validation_loss",
+                "link_source": "frozen_pair_encoder",
+                "training_target": "exact_relative_prefix",
+                "pose_frame": "canvas_world_relative_to_oracle_initial_pose",
+                "composition_convention": "current_link_left_multiplies_prefix",
+            }
+            metadata_rows.append(
+                {
+                    **common,
+                    "initial_train_loss": fitted.initial_train_loss,
+                    "initial_validation_loss": fitted.initial_validation_loss,
+                    "best_validation_loss": fitted.best_validation_loss,
+                    "restored_train_loss": fitted.restored_train_loss,
+                    "restored_validation_loss": fitted.restored_validation_loss,
+                    "best_epoch": fitted.best_epoch,
+                    "epochs_trained": fitted.epochs_trained,
+                    "stopped_early": fitted.stopped_early,
+                }
+            )
+            history_rows.extend({**common, **epoch_values} for epoch_values in fitted.history)
+        selected_index = min(
+            range(len(candidate_results)),
+            key=lambda index: candidate_results[index].best_validation_loss,
+        )
+        for row in metadata_rows:
+            if row["model"] == model_name:
+                row["selected"] = row["candidate_index"] == selected_index
+        for row in history_rows:
+            if row["model"] == model_name:
+                row["selected"] = row["candidate_index"] == selected_index
+        selected_result = candidate_results[selected_index]
+        selected_result.model.eval()
+        models[model_name] = selected_result.model
+        selected_configs[model_name] = candidates[selected_index]
+    return VisualAggregatorSelection(
+        models=models,
+        selected_configs=selected_configs,
+        metadata=pd.DataFrame(metadata_rows),
+        history=pd.DataFrame(history_rows),
+    )
+
+
+def _make_visual_aggregator(model_name: str, config: TrainingConfig) -> nn.Module:
+    if model_name == "gru":
+        return GRUPoseIntegrator(config.hidden_size, num_layers=config.num_layers)
+    if config.num_layers != 1:
+        raise ValueError(f"num_layers must be one for visual aggregator {model_name}")
+    if model_name == "independent_flow_gru":
+        return IndependentFlowGRU(config.hidden_size)
+    if model_name == "learned_pose_composer":
+        return LearnedPoseComposer(config.hidden_size)
+    raise ValueError(f"unknown visual aggregator: {model_name}")
+
+
+def _seed_module_initialization(seed: int) -> None:
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    mps_module = getattr(torch, "mps", None)
+    if mps_module is not None and hasattr(mps_module, "manual_seed"):
+        mps_module.manual_seed(seed)
+
+
 def evaluate_vision_sequences(
     sequences: RenderedSequenceBatch,
     *,
@@ -1097,6 +1365,8 @@ def evaluate_vision_sequences(
         raise ValueError(f"learned aggregator names collide with standard methods: {collisions}")
     if any(not name for name in learned_aggregators):
         raise ValueError("learned aggregator names must be non-empty")
+    if learned_aggregators and encoder is None:
+        raise ValueError("learned aggregators require a learned-link encoder")
     if not include_oracle and encoder is None:
         raise ValueError("evaluation needs include_oracle=True or a learned-link encoder")
 
@@ -1136,11 +1406,12 @@ def evaluate_vision_sequences(
                         name: aggregate(shared_links)
                         for name, aggregate in STANDARD_AGGREGATORS.items()
                     }
-                    for name, model in learned_aggregators.items():
-                        model_device = _module_device(model)
-                        model_dtype = _module_dtype(model, fallback=shared_links.dtype)
-                        model_links = shared_links.to(device=model_device, dtype=model_dtype)
-                        predictions[name] = model(model_links)
+                    if link_tier == "learned_link":
+                        for name, model in learned_aggregators.items():
+                            model_device = _module_device(model)
+                            model_dtype = _module_dtype(model, fallback=shared_links.dtype)
+                            model_links = shared_links.to(device=model_device, dtype=model_dtype)
+                            predictions[name] = model(model_links)
 
                     # The ordered product is the conditional reference for this exact tensor of
                     # links.  Comparing each aggregator with that reference isolates aggregation

@@ -54,6 +54,16 @@ mnist:
         program: odd
         velocity_regime: mnist_extrapolation
         sequence_length: 24
+  learned_aggregators:
+    train_sequences: 20000
+    validation_sequences: 3000
+    sequence_lengths: [6, 12]
+    render_batch_size: 256
+    hidden_sizes: [32, 64, 128]
+    learning_rates: [0.0003, 0.001]
+    batch_size: 256
+    max_epochs: 60
+    patience: 8
   rotation_loss_scale_degrees: 12.0
   translation_loss_scale: 0.08
   batch_size: 128

@@ -23,8 +23,9 @@ from lie_scan.provenance import (
     write_dataframe,
     write_json,
 )
+from lie_scan.result_validation import validate_calibration_artifact
 from lie_scan.synthetic import SyntheticBatch, VelocityRegime, adjacent_rotation_translation_swap
-from lie_scan.synthetic_experiment import resolve_device
+from lie_scan.synthetic_experiment import LEARNED_METHODS, candidate_grid, resolve_device
 from lie_scan.vision import pad_to_canvas, sample_frame_pairs
 from lie_scan.vision_experiment import (
     STANDARD_AGGREGATORS,
@@ -35,17 +36,19 @@ from lie_scan.vision_experiment import (
     evaluate_vision_sequences,
     load_mnist_splits,
     local_link_diagnostics,
+    prepare_visual_aggregator_data,
     sample_rendered_sequences,
     sample_time_varying_frame_changes,
     tag_evaluation_records,
     train_pair_transition_encoder,
+    tune_visual_aggregators,
 )
 
 PERMUTATION_CONDITIONS = (
     ("in_support", "even", "mnist_train"),
     ("odd_order_path", "odd", "mnist_train"),
-    ("interior_magnitude", "even", "mnist_interpolation"),
-    ("odd_interior_path", "odd", "mnist_interpolation"),
+    ("interior_magnitude", "even", "mnist_interior"),
+    ("odd_interior_path", "odd", "mnist_interior"),
     ("magnitude_extrapolation", "even", "mnist_extrapolation"),
     ("odd_magnitude_extrapolation", "odd", "mnist_extrapolation"),
 )
@@ -62,6 +65,7 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("configs/pilot.yaml"))
     parser.add_argument("--data-root", type=Path, default=Path("data/raw"))
     parser.add_argument("--device", default=None)
+    parser.add_argument("--calibration", type=Path)
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     arguments = parser.parse_args()
@@ -71,6 +75,7 @@ def main() -> None:
     repository = Path(__file__).resolve().parents[1]
     config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
     vision = config["mnist"]
+    aggregator_protocol = vision["learned_aggregators"]
     device = str(resolve_device(arguments.device or config["device"]))
     seeds = [config["seeds"][0]] if arguments.smoke else config["seeds"]
     test_sequences = 16 if arguments.smoke else vision["test_sequences"]
@@ -82,12 +87,38 @@ def main() -> None:
     control_lengths = [4] if arguments.smoke else vision["control_sequence_lengths"]
     covariance_config = vision["encoder_covariance"]
     covariance_sequences = 4 if arguments.smoke else covariance_config["test_sequences"]
+    aggregator_train_sequences = 64 if arguments.smoke else aggregator_protocol["train_sequences"]
+    aggregator_validation_sequences = (
+        16 if arguments.smoke else aggregator_protocol["validation_sequences"]
+    )
+    aggregator_render_batch_size = (
+        16 if arguments.smoke else aggregator_protocol["render_batch_size"]
+    )
+    aggregator_hidden_sizes = (
+        [aggregator_protocol["hidden_sizes"][0]]
+        if arguments.smoke
+        else aggregator_protocol["hidden_sizes"]
+    )
+    aggregator_learning_rates = (
+        [aggregator_protocol["learning_rates"][-1]]
+        if arguments.smoke
+        else aggregator_protocol["learning_rates"]
+    )
+    aggregator_max_epochs = 2 if arguments.smoke else aggregator_protocol["max_epochs"]
+    aggregator_patience = 2 if arguments.smoke else aggregator_protocol["patience"]
+    aggregator_candidates = candidate_grid(
+        aggregator_hidden_sizes,
+        aggregator_learning_rates,
+        batch_size=aggregator_protocol["batch_size"],
+        max_epochs=aggregator_max_epochs,
+        patience=aggregator_patience,
+    )
     velocity_regimes = {
         "mnist_train": VelocityRegime(
             tuple(vision["sequence_train_rotation_degrees"]),
             tuple(vision["sequence_train_translation"]),
         ),
-        "mnist_interpolation": VelocityRegime(
+        "mnist_interior": VelocityRegime(
             tuple(vision["sequence_interpolation_rotation_degrees"]),
             tuple(vision["sequence_interpolation_translation"]),
         ),
@@ -97,7 +128,37 @@ def main() -> None:
         ),
     }
 
+    if arguments.smoke:
+        calibration_binding: dict[str, object] = {
+            "bypassed_for_smoke": True,
+            "path": None,
+            "complete_sha256": None,
+            "git_revision": None,
+        }
+    else:
+        if arguments.calibration is None:
+            raise ValueError("non-smoke vision runs require --calibration")
+        calibration_report = validate_calibration_artifact(
+            arguments.calibration,
+            config_path=arguments.config,
+            require_clean_worktree=True,
+        )
+        calibration_root = Path(str(calibration_report["root"]))
+        try:
+            recorded_calibration_path = str(calibration_root.relative_to(repository))
+        except ValueError:
+            recorded_calibration_path = str(calibration_root)
+        calibration_binding = {
+            "bypassed_for_smoke": False,
+            "path": recorded_calibration_path,
+            "complete_sha256": calibration_report["complete_sha256"],
+            "git_revision": calibration_report["git_revision"],
+        }
+
     manifest = environment_manifest(repository=repository, config_path=arguments.config)
+    manifest["calibration_path"] = calibration_binding["path"]
+    manifest["calibration_complete_sha256"] = calibration_binding["complete_sha256"]
+    manifest["calibration_git_revision"] = calibration_binding["git_revision"]
     splits = load_mnist_splits(arguments.data_root, download=arguments.download)
     arguments.output.mkdir(parents=True)
     write_json(
@@ -123,6 +184,15 @@ def main() -> None:
                 ],
                 "max_epochs": max_epochs,
                 "patience": patience,
+                "aggregator_train_sequences": aggregator_train_sequences,
+                "aggregator_validation_sequences": aggregator_validation_sequences,
+                "aggregator_sequence_lengths": list(aggregator_protocol["sequence_lengths"]),
+                "aggregator_render_batch_size": aggregator_render_batch_size,
+                "aggregator_encoder_batch_size": vision["batch_size"],
+                "aggregator_candidate_configs": [
+                    asdict(candidate) for candidate in aggregator_candidates
+                ],
+                "calibration": calibration_binding,
                 "velocity_regimes": {
                     name: asdict(regime) for name, regime in velocity_regimes.items()
                 },
@@ -169,6 +239,10 @@ def main() -> None:
     adjacent_frames: list[pd.DataFrame] = []
     diagnostic_frames: list[pd.DataFrame] = []
     covariance_frames: list[pd.DataFrame] = []
+    aggregator_provenance_frames: list[pd.DataFrame] = []
+    aggregator_metadata_frames: list[pd.DataFrame] = []
+    aggregator_history_frames: list[pd.DataFrame] = []
+    aggregator_selected_configs: list[dict[str, object]] = []
 
     for seed in seeds:
         with ComputeInterval(
@@ -201,6 +275,49 @@ def main() -> None:
         history.insert(0, "seed", seed)
         histories.append(history)
         torch.save(fitted.encoder.state_dict(), checkpoint_root / f"seed-{seed}_encoder.pt")
+
+        with ComputeInterval(
+            ledger,
+            (
+                "mnist_aggregator_selection_smoke"
+                if arguments.smoke
+                else "mnist_aggregator_selection_final"
+            ),
+            str(device),
+            seed=seed,
+        ):
+            aggregator_data = prepare_visual_aggregator_data(
+                fitted.encoder,
+                splits.train,
+                splits.validation,
+                seed=seed,
+                training_sequences=aggregator_train_sequences,
+                validation_sequences=aggregator_validation_sequences,
+                sequence_lengths=aggregator_protocol["sequence_lengths"],
+                render_batch_size=aggregator_render_batch_size,
+                encoder_batch_size=vision["batch_size"],
+                canvas_size=vision["canvas_size"],
+                initial_translation_range=tuple(vision["sequence_initial_translation"]),
+                velocity_regime=velocity_regimes["mnist_train"],
+                device=device,
+            )
+            aggregator_selection = tune_visual_aggregators(
+                training_batches=aggregator_data.training_batches,
+                validation_batches=aggregator_data.validation_batches,
+                candidate_configs=aggregator_candidates,
+                seed=seed,
+                device=device,
+                dtype=config["dtype"],
+            )
+        aggregator_provenance_frames.append(aggregator_data.provenance)
+        aggregator_metadata_frames.append(aggregator_selection.metadata)
+        aggregator_history_frames.append(aggregator_selection.history)
+        for model_name, selected_config in aggregator_selection.selected_configs.items():
+            aggregator_selected_configs.append(
+                {"seed": seed, "model": model_name, **asdict(selected_config)}
+            )
+        for model_name, model in aggregator_selection.models.items():
+            torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
 
         schedules = [
             (name, condition, regime, length)
@@ -236,6 +353,7 @@ def main() -> None:
                 records = evaluate_vision_sequences(
                     sequences,
                     encoder=fitted.encoder,
+                    learned_aggregators=aggregator_selection.models,
                     batch_size=vision["batch_size"],
                     device=device,
                     include_oracle=True,
@@ -252,6 +370,7 @@ def main() -> None:
                 evaluate_adjacent_swaps(
                     fitted.encoder,
                     splits.test,
+                    learned_aggregators=aggregator_selection.models,
                     seed=seed,
                     sequence_lengths=permutation_lengths,
                     sequences_per_condition=test_sequences,
@@ -310,11 +429,30 @@ def main() -> None:
     all_adjacent = pd.concat(adjacent_frames, ignore_index=True)
     all_diagnostics = pd.concat(diagnostic_frames, ignore_index=True)
     all_covariance = pd.concat(covariance_frames, ignore_index=True)
+    all_aggregator_provenance = pd.concat(aggregator_provenance_frames, ignore_index=True)
+    all_aggregator_metadata = pd.concat(aggregator_metadata_frames, ignore_index=True)
+    all_aggregator_history = pd.concat(aggregator_history_frames, ignore_index=True)
     write_dataframe(arguments.output / "per_sequence.csv.gz", all_records)
     write_dataframe(arguments.output / "adjacent_swap.csv.gz", all_adjacent)
     write_dataframe(arguments.output / "link_diagnostics.csv.gz", all_diagnostics)
     write_dataframe(arguments.output / "encoder_covariance.csv.gz", all_covariance)
     write_dataframe(arguments.output / "encoder_history.csv", all_histories)
+    write_dataframe(
+        arguments.output / "aggregator_dataset_provenance.csv.gz",
+        all_aggregator_provenance,
+    )
+    write_dataframe(
+        arguments.output / "aggregator_training_metadata.csv",
+        all_aggregator_metadata,
+    )
+    write_dataframe(
+        arguments.output / "aggregator_training_history.csv.gz",
+        all_aggregator_history,
+    )
+    write_json(
+        arguments.output / "aggregator_selected_configs.json",
+        sorted(aggregator_selected_configs, key=lambda row: (row["seed"], row["model"])),
+    )
     write_json(arguments.output / "environment.json", manifest)
     write_json(
         arguments.output / "COMPLETE.json",
@@ -342,6 +480,7 @@ def evaluate_adjacent_swaps(
     encoder: torch.nn.Module,
     test_partition: ImagePartition,
     *,
+    learned_aggregators: dict[str, torch.nn.Module],
     seed: int,
     sequence_lengths: list[int] | tuple[int, ...],
     sequences_per_condition: int,
@@ -416,9 +555,18 @@ def evaluate_adjacent_swaps(
             )
             for link_tier, original_links, swapped_links in tiers:
                 with torch.inference_mode():
-                    for method, operation in STANDARD_AGGREGATORS.items():
-                        original_prefixes = operation(original_links)
-                        swapped_prefixes = operation(swapped_links)
+                    original_predictions = _prefix_predictions(
+                        original_links,
+                        link_tier=link_tier,
+                        learned_aggregators=learned_aggregators,
+                    )
+                    swapped_predictions = _prefix_predictions(
+                        swapped_links,
+                        link_tier=link_tier,
+                        learned_aggregators=learned_aggregators,
+                    )
+                    for method, original_prefixes in original_predictions.items():
+                        swapped_prefixes = swapped_predictions[method]
                         initial_poses = original.initial_poses.to(
                             device=original_prefixes.device,
                             dtype=original_prefixes.dtype,
@@ -483,6 +631,28 @@ def evaluate_adjacent_swaps(
                             )
                         )
     return pd.concat(frames, ignore_index=True)
+
+
+def _prefix_predictions(
+    links: torch.Tensor,
+    *,
+    link_tier: str,
+    learned_aggregators: dict[str, torch.nn.Module],
+) -> dict[str, torch.Tensor]:
+    """Apply learned models only to frozen encoder links, never to oracle links."""
+
+    if link_tier not in {"oracle_link", "learned_link"}:
+        raise ValueError(f"unknown visual link tier: {link_tier!r}")
+    if set(learned_aggregators) != set(LEARNED_METHODS):
+        raise ValueError("visual evaluation requires exactly the three learned aggregators")
+    predictions = {method: operation(links) for method, operation in STANDARD_AGGREGATORS.items()}
+    if link_tier == "learned_link":
+        for method in LEARNED_METHODS:
+            model = learned_aggregators[method]
+            parameter = next(model.parameters())
+            model_links = links.to(device=parameter.device, dtype=parameter.dtype)
+            predictions[method] = model(model_links)
+    return predictions
 
 
 def evaluate_encoder_covariance(

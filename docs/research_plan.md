@@ -28,9 +28,10 @@ visual symmetry, its explicit two-endpoint frame-change law, and a controlled er
    reduce, but not eliminate, this error.
 3. **Learned-link claim.** When every aggregator receives the same local links estimated from
    MNIST frame pairs, ordered composition should accumulate less *additional* error than the
-   factorized and additive alternatives on held-out motion orderings and longer sequences. This
-   claim concerns the aggregator conditional on the encoder; it does not claim the encoder is
-   exactly equivariant.
+   independently learned flow channels on held-out motion orderings, velocities, and longer
+   sequences. This claim concerns the aggregator conditional on the encoder; it does not claim the
+   encoder is exactly equivariant. A positive result requires Lie-Scan to beat the independently
+   learned flow baseline on the primary endpoint for every final encoder seed.
 4. **Parallelism claim.** The scan has logarithmic dependency depth. The reference Hillis-Steele
    implementation has `O(T log T)` work and may be slower than serial recurrence at pilot sizes;
    no wall-clock speedup is claimed without measurement.
@@ -46,8 +47,15 @@ All group-valued methods receive identical local transitions.
   the result invariant to step ordering.
 - **Lie-additive:** transition logarithms are summed and exponentiated, also discarding ordering.
 - **BCH-2:** a serial second-order BCH recurrence that includes the leading commutator.
-- **GRU:** a learned recurrent baseline for synthetic integration, selected on validation loss from
-  hidden sizes `{32, 64, 128}` and learning rates `{3e-4, 1e-3}` with parameter counts reported.
+- **GRU:** a generic learned recurrent pose integrator.
+- **Independent-flow GRU:** three independently recurrent flow channels, the learned baseline most
+  directly corresponding to independently learned one-parameter flows.
+- **Learned pose composer:** a learned recurrent correction around exact pairwise `SE(2)`
+  composition. This tests whether sequence learning, rather than the fixed associative scan, is
+  responsible for generalization.
+
+All three learned baselines are selected by validation loss from hidden sizes `{32, 64, 128}` and
+learning rates `{3e-4, 1e-3}`; parameter counts are reported.
 
 ## Synthetic `SE(2)` integration
 
@@ -97,6 +105,11 @@ frames. Training pairs contain a single rotation or translation, random digit, a
 pose. Validation images are a fixed held-out subset of the official training partition. Final
 sequence tests use only the official test partition.
 
+This experiment is oracle-initialized planar image-pose tracking. It is VO-like only in using
+adjacent image pairs; it is not camera visual odometry. All transformations are active canvas/world
+motions. Each new link left-multiplies the current canvas pose, and rotations are about the fixed
+canvas origin, not about the digit's current centre.
+
 The pair loss normalizes circular rotation error by the 12-degree training bound and translation
 error by the 0.08 normalized-coordinate bound, so neither primitive type dominates selection.
 Validation rotation and translation errors are recorded separately. Pair starting translations are
@@ -118,10 +131,29 @@ and encoder seed. Cumulative poses are computed in float64, then cast to the flo
 for direct rendering from the original digit; the previous rasterized frame is never warped
 recursively.
 
+After each pair encoder is frozen, the three learned pose aggregators are trained only on its
+estimated links. For each encoder seed, 20,000 training and 3,000 validation sequences are drawn
+from the disjoint 50,000/10,000 image subsets of the official MNIST training partition. Each split
+is divided equally between even-path lengths 6 and 12 and uses only the `mnist_train` magnitude
+grid. Sequences are rendered once from the source digit in deterministic chunks, with initial
+translations in the same `[-0.10, 0.10]^2` range as sequence evaluation. Every adjacent pair is
+encoded exactly once; only the resulting frozen links and exact prefix targets are retained for
+aggregator fitting. The training target is the exact relative canvas/world prefix
+`P_t = a_t ... a_1`, where the current link left-multiplies the earlier prefix. It is relative to
+the supplied oracle initial pose, not an absolute-pose target; evaluation applies that same initial
+pose afterward for every method. The official test partition is not accepted by the selection API.
+
+For each of GRU, independent-flow GRU, and learned pose composer, validation loss selects among the
+six hidden-size/learning-rate combinations `{32, 64, 128}` by `{3e-4, 1e-3}`, using batch size 256,
+at most 60 epochs, and patience 8. Complete candidate histories, initialization and minibatch seeds,
+selected configurations, split provenance, and all nine selected aggregator checkpoints are stored
+with the three encoder checkpoints. Learned aggregators are evaluated only on the learned-link tier;
+the oracle-link tier remains an analytic composition diagnostic.
+
 The primary MNIST endpoint is final-step landmark RMSE between predicted and target *absolute*
 poses on length-24 programs combining an odd path with magnitude extrapolation
 (`odd_magnitude_extrapolation`). The initial pose is supplied to all methods, so this is
-oracle-initialized visual odometry rather than global relocalization.
+oracle-initialized planar image-pose tracking, not camera odometry or global relocalization.
 Secondary endpoints are path landmark RMSE, translation error, wrapped rotation error, frame MSE,
 and foreground intersection-over-union. Oracle-link evaluations on the identical sequences isolate
 algebraic from perceptual and bilinear-rasterization error.
@@ -183,9 +215,11 @@ decision criterion. Figures show all conditions, not selected examples. Qualitat
 chosen by fixed sequence index before rendering.
 
 The main learned-link claim is supported only if Lie-Scan improves the primary MNIST endpoint over
-both factorized flows and Lie-additive accumulation for all three encoder seeds. Any exception is
-reported prominently. The method is not called faster unless measured wall time is lower at the
-same device, dtype, batch size, and sequence length.
+the independent-flow GRU for all three encoder seeds. Factorized flows, Lie-additive accumulation,
+BCH-2, the generic GRU, and the learned pose composer are all reported, but no win over the generic
+GRU or composer is required by the decision rule. Any failed seed is reported prominently. The
+method is not called faster unless measured wall time is lower at the same device, dtype, batch
+size, and sequence length.
 
 ### Prespecified MNIST encoder calibration gate
 
@@ -216,6 +250,13 @@ at the epoch limit. The last condition fails only when epoch 40 is reached, the 
 0.5% of the best validation loss per epoch. A no-go requires a written amendment and a new
 non-final calibration; it cannot be repaired by inspecting official-test results.
 
+Every non-smoke MNIST run must receive the completed calibration artifact explicitly before the
+dataset loader is called. The runner verifies its complete file inventory, all-gates `go` decision,
+seed and frozen runtime, recorded configuration and clean Git revision, and byte-identical relevant
+pair-training code. The final run records the calibration `COMPLETE.json` SHA-256 in both its
+resolved configuration and environment manifest; analysis revalidates that external artifact and
+the exact binding. Smoke runs may bypass the gate only by recording that bypass explicitly.
+
 ## Leakage, provenance, and compute
 
 - Dataset indices, random seeds, resolved configs, package versions, Git revision, device, and wall
@@ -244,3 +285,4 @@ non-final calibration; it cannot be repaired by inspecting official-test results
 | 2026-08-11 | Renamed the nominal MNIST evaluation condition from `iid` to `in_support` and applied the same terminology to the synthetic protocol prose. | Exact nominal sequence grids are within the training support but are not independent draws from the continuous pair-training or jittered synthetic distributions. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Prespecified a validation-only seed-903 MNIST encoder calibration, including primitive learning, cross-talk, direction, saturation, visibility, position, and training-integrity gates. | The failed debug seeds did not establish whether the frozen encoder settings can learn both primitives without positional or output-bound pathologies; a fail-closed calibration prevents spending the final-seed budget on an invalid measurement system. | No calibration was executed, no final-seed MNIST model was trained, and the official MNIST test dataset was not instantiated for this amendment. |
 | 2026-08-11 | Renamed only the visual evaluation labels to describe odd paths, interior in-range magnitudes, and magnitude extrapolation; the primary and covariance condition is `odd_magnitude_extrapolation`. Synthetic order-OOD terminology is unchanged. | The prior OOD/interpolation wording could incorrectly imply a sequence-training distribution for visual aggregators that never receive sequence training. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
+| 2026-08-11 | Added a validation-selected visual learned-aggregator phase after each frozen pair encoder: 20,000/3,000 even-path train/validation sequences at lengths 6 and 12, the full six-candidate grid for GRU, independent-flow GRU, and learned pose composer, learned-link-only evaluation including adjacent swaps, and an all-seed decision rule against independent-flow GRU. Bound every non-smoke run to the hashed, all-gates-`go` seed-903 calibration and byte-compatible pair-training code. Also clarified that the task is oracle-initialized planar image-pose tracking with active links that left-multiply canvas/world poses and rotations about the canvas origin. | An adversarial pre-run baseline audit found that analytic-only visual comparisons could not test the stated hypothesis against independently learned flow channels, that the calibration gate was not enforced by the final runner, and that “visual odometry” overstated the rendered-object task. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |

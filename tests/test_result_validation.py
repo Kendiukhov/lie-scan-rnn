@@ -23,7 +23,9 @@ from lie_scan.result_validation import (
     _validate_run_provenance,
     _validate_synthetic_training,
     _validate_vision_checkpoints,
+    _vision_methods_for_tier,
     validate_analysis_inputs,
+    validate_calibration_artifact,
 )
 from lie_scan.synthetic_experiment import LEARNED_METHODS
 from lie_scan.vision import PairTransitionEncoder
@@ -246,13 +248,248 @@ def test_vision_checkpoints_require_exact_loadable_encoder_states(tmp_path: Path
     checkpoint_root = tmp_path / "checkpoints"
     checkpoint_root.mkdir()
     state = PairTransitionEncoder().state_dict()
+    selected = []
     for seed in (11, 23):
         torch.save(state, checkpoint_root / f"seed-{seed}_encoder.pt")
-    assert _validate_vision_checkpoints(tmp_path, seeds=(11, 23)) == {"checkpoint_files": 2}
+        models = {
+            "gru": GRUPoseIntegrator(8),
+            "independent_flow_gru": IndependentFlowGRU(8),
+            "learned_pose_composer": LearnedPoseComposer(8),
+        }
+        for model_name, model in models.items():
+            torch.save(model.state_dict(), checkpoint_root / f"seed-{seed}_{model_name}.pt")
+            selected.append(
+                {
+                    "seed": seed,
+                    "model": model_name,
+                    "hidden_size": 8,
+                    "num_layers": 1,
+                }
+            )
+    write_json(tmp_path / "aggregator_selected_configs.json", selected)
+    assert _validate_vision_checkpoints(tmp_path, seeds=(11, 23)) == {"checkpoint_files": 8}
 
     torch.save({"wrong.weight": torch.ones(1)}, checkpoint_root / "seed-23_encoder.pt")
     with pytest.raises(ValueError, match="state keys"):
         _validate_vision_checkpoints(tmp_path, seeds=(11, 23))
+
+
+def test_vision_method_grid_scopes_learned_aggregators_to_learned_links() -> None:
+    assert set(_vision_methods_for_tier("oracle_link")) == {
+        "lie_scan",
+        "serial",
+        "factorized",
+        "lie_additive",
+        "bch2",
+    }
+    assert set(_vision_methods_for_tier("learned_link")) == {
+        "lie_scan",
+        "serial",
+        "factorized",
+        "lie_additive",
+        "bch2",
+        *LEARNED_METHODS,
+    }
+
+
+def test_calibration_binding_rejects_a_hashed_no_go_artifact(tmp_path: Path) -> None:
+    calibration = tmp_path / "calibration"
+    (calibration / "checkpoints").mkdir(parents=True)
+    json_files = {
+        "resolved_config.json": {},
+        "environment.json": {},
+        "dataset_manifest.json": {},
+        "calibration_metrics.json": {},
+        "gate_report.json": {
+            "decision": "no_go",
+            "passed": False,
+            "gates": {"primitive_learning": {"passed": False}},
+        },
+    }
+    for filename, contents in json_files.items():
+        write_json(calibration / filename, contents)
+    (calibration / "encoder_history.csv").write_text("epoch,train_loss\n", encoding="utf-8")
+    (calibration / "primitive_diagnostics.csv.gz").write_bytes(b"fixture")
+    (calibration / "checkpoints" / "seed-903_encoder.pt").write_bytes(b"fixture")
+    write_json(
+        calibration / "COMPLETE.json",
+        {
+            "status": "complete",
+            "gate_decision": "no_go",
+            "files": integrity_inventory([calibration], relative_to=calibration),
+        },
+    )
+    config_path = tmp_path / "repository" / "configs" / "pilot.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("seeds: [11]\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="all-gates go"):
+        validate_calibration_artifact(calibration, config_path=config_path)
+
+
+def test_calibration_binding_accepts_exact_revision_and_rejects_code_drift(
+    tmp_path: Path,
+) -> None:
+    repository = tmp_path / "repository"
+    config_path = repository / "configs" / "pilot.yaml"
+    mnist = {
+        "canvas_size": 64,
+        "train_pairs_per_epoch": 30_000,
+        "validation_pairs": 5_000,
+        "pair_train_rotation_range_degrees": [4.0, 12.0],
+        "pair_train_translation_range": [0.03, 0.08],
+        "encoder_initial_translation": [-0.45, 0.45],
+        "rotation_loss_scale_degrees": 12.0,
+        "translation_loss_scale": 0.08,
+        "batch_size": 128,
+        "max_epochs": 40,
+        "patience": 6,
+        "learning_rate": 0.001,
+    }
+    source_config = {"seeds": [11, 23, 47], "dtype": "float32", "mnist": mnist}
+    config_path.parent.mkdir(parents=True)
+    config_bytes = yaml.safe_dump(source_config, sort_keys=False).encode()
+    config_path.write_bytes(config_bytes)
+    code_paths = (
+        "scripts/calibrate_vision_encoder.py",
+        "src/lie_scan/groups.py",
+        "src/lie_scan/metrics.py",
+        "src/lie_scan/vision.py",
+        "src/lie_scan/vision_experiment.py",
+    )
+    for relative_path in code_paths:
+        path = repository / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {relative_path}\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "add", "configs", "scripts", "src"], cwd=repository, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "calibration implementation",
+        ],
+        cwd=repository,
+        check=True,
+    )
+    calibration_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repository,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    calibration = repository / "artifacts" / "calibration"
+    (calibration / "checkpoints").mkdir(parents=True)
+    runtime = {
+        "seed": 903,
+        "device": "cpu",
+        "dtype": "float32",
+        "split_seed": 0,
+        "train_size": 50_000,
+        "validation_size": 10_000,
+        "diagnostic_pairs_per_primitive": 2_048,
+        "weight_decay": 0.0,
+        "min_delta": 0.0,
+        **mnist,
+    }
+    write_json(
+        calibration / "resolved_config.json",
+        {
+            "source_config": source_config,
+            "runtime": runtime,
+            "gate_specification": {"primitive_learning": {"maximum": 0.75}},
+        },
+    )
+    write_json(
+        calibration / "environment.json",
+        {
+            "git_revision": calibration_revision,
+            "config_sha256": hashlib.sha256(config_bytes).hexdigest(),
+            "config_path": str(config_path),
+            "command": ["scripts/calibrate_vision_encoder.py"],
+            "git_status_porcelain": "",
+        },
+    )
+    write_json(
+        calibration / "dataset_manifest.json",
+        {
+            "dataset": "torchvision.datasets.MNIST",
+            "official_partitions_instantiated": ["train"],
+        },
+    )
+    write_json(calibration / "calibration_metrics.json", {"finite": True})
+    write_json(
+        calibration / "gate_report.json",
+        {
+            "decision": "go",
+            "passed": True,
+            "gates": {"primitive_learning": {"passed": True}},
+        },
+    )
+    (calibration / "encoder_history.csv").write_text("epoch,train_loss\n", encoding="utf-8")
+    (calibration / "primitive_diagnostics.csv.gz").write_bytes(b"fixture")
+    torch.save(
+        {
+            "model_type": "PairTransitionEncoder",
+            "state_dict": PairTransitionEncoder().state_dict(),
+        },
+        calibration / "checkpoints" / "seed-903_encoder.pt",
+    )
+    write_json(
+        calibration / "COMPLETE.json",
+        {
+            "status": "complete",
+            "gate_decision": "go",
+            "files": integrity_inventory([calibration], relative_to=calibration),
+        },
+    )
+    complete_sha256 = _sha256(calibration / "COMPLETE.json")
+
+    report = validate_calibration_artifact(
+        calibration,
+        config_path=config_path,
+        consumer_revision=calibration_revision,
+        expected_complete_sha256=complete_sha256,
+    )
+    assert report["gate_decision"] == "go"
+    assert report["complete_sha256"] == complete_sha256
+
+    changed_code = repository / "src" / "lie_scan" / "vision.py"
+    changed_code.write_text("# incompatible consumer\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/lie_scan/vision.py"], cwd=repository, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "drift",
+        ],
+        cwd=repository,
+        check=True,
+    )
+    changed_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repository,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    with pytest.raises(ValueError, match="incompatible pair-training code"):
+        validate_calibration_artifact(
+            calibration,
+            config_path=config_path,
+            consumer_revision=changed_revision,
+        )
 
 
 def test_run_provenance_uses_config_at_recorded_revision(tmp_path: Path) -> None:

@@ -113,6 +113,34 @@ def main() -> None:
         landmark_radius_summary(synthetic, vision),
     )
 
+    vision_learned_link_effects = primary_effects(
+        vision.loc[
+            (vision["evaluation_condition"] == "odd_magnitude_extrapolation")
+            & (vision["sequence_length"] == 24)
+            & (vision["link_tier"] == "learned_link")
+        ],
+        reference="lie_scan",
+        baselines=(
+            "factorized",
+            "lie_additive",
+            "bch2",
+            "gru",
+            "independent_flow_gru",
+            "learned_pose_composer",
+        ),
+        metric="final_landmark_rmse",
+        n_resamples=bootstrap["bootstrap_replicates"],
+        confidence_level=bootstrap["confidence_level"],
+        seed=41001,
+    )
+    independent_flow_effect = next(
+        (
+            effect
+            for effect in vision_learned_link_effects
+            if effect["baseline"] == "independent_flow_gru"
+        ),
+        None,
+    )
     primary = {
         "synthetic": primary_effects(
             synthetic.loc[
@@ -132,19 +160,19 @@ def main() -> None:
             confidence_level=bootstrap["confidence_level"],
             seed=31001,
         ),
-        "vision_learned_link": primary_effects(
-            vision.loc[
-                (vision["evaluation_condition"] == "odd_magnitude_extrapolation")
-                & (vision["sequence_length"] == 24)
-                & (vision["link_tier"] == "learned_link")
-            ],
-            reference="lie_scan",
-            baselines=("factorized", "lie_additive", "bch2"),
-            metric="final_landmark_rmse",
-            n_resamples=bootstrap["bootstrap_replicates"],
-            confidence_level=bootstrap["confidence_level"],
-            seed=41001,
-        ),
+        "vision_learned_link": vision_learned_link_effects,
+        "vision_learned_link_claim_gate": {
+            "criterion": (
+                "Lie-Scan final landmark RMSE is lower than independent-flow GRU "
+                "for every final encoder seed"
+            ),
+            "required_baseline": "independent_flow_gru",
+            "supported": (
+                bool(independent_flow_effect["all_seeds_reference_lower"])
+                if independent_flow_effect is not None
+                else False
+            ),
+        },
         "vision_oracle_link": primary_effects(
             vision.loc[
                 (vision["evaluation_condition"] == "odd_magnitude_extrapolation")

@@ -5,7 +5,10 @@ from pathlib import Path
 from types import ModuleType
 
 import pandas as pd
+import torch
 
+from lie_scan.models import GRUPoseIntegrator, IndependentFlowGRU, LearnedPoseComposer
+from lie_scan.synthetic_experiment import LEARNED_METHODS
 from lie_scan.vision_experiment import tag_evaluation_records
 
 
@@ -48,3 +51,30 @@ def test_tag_evaluation_records_separates_encoder_and_sampling_seeds() -> None:
         "odd_magnitude_extrapolation",
     ]
     assert records.columns.tolist() == ["seed", "method"]
+
+
+def test_visual_prefix_predictions_keep_learned_models_off_oracle_tier() -> None:
+    runner = _runner_module()
+    links = torch.tensor(
+        [[[1.0, 0.0, 0.1, 0.0], [1.0, 0.0, 0.0, 0.1]]],
+        dtype=torch.float32,
+    )
+    learned = {
+        "gru": GRUPoseIntegrator(8),
+        "independent_flow_gru": IndependentFlowGRU(8),
+        "learned_pose_composer": LearnedPoseComposer(8),
+    }
+
+    oracle = runner._prefix_predictions(
+        links,
+        link_tier="oracle_link",
+        learned_aggregators=learned,
+    )
+    estimated = runner._prefix_predictions(
+        links,
+        link_tier="learned_link",
+        learned_aggregators=learned,
+    )
+
+    assert set(oracle) == set(runner.STANDARD_AGGREGATORS)
+    assert set(estimated) == {*runner.STANDARD_AGGREGATORS, *LEARNED_METHODS}

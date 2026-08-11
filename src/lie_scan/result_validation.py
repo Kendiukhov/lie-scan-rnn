@@ -36,7 +36,8 @@ from lie_scan.vision_experiment import (
 )
 
 SYNTHETIC_METHODS = (*ANALYTIC_METHODS, *LEARNED_METHODS)
-VISION_METHODS = tuple(STANDARD_AGGREGATORS)
+VISION_ANALYTIC_METHODS = tuple(STANDARD_AGGREGATORS)
+VISION_METHODS = (*VISION_ANALYTIC_METHODS, *LEARNED_METHODS)
 SYNTHETIC_PERMUTATION_CONDITIONS = (
     "even",
     "odd",
@@ -52,8 +53,8 @@ SYNTHETIC_CONTROL_CONDITIONS = (
 VISION_PERMUTATION_CONDITIONS = {
     "in_support": ("even", "mnist_train"),
     "odd_order_path": ("odd", "mnist_train"),
-    "interior_magnitude": ("even", "mnist_interpolation"),
-    "odd_interior_path": ("odd", "mnist_interpolation"),
+    "interior_magnitude": ("even", "mnist_interior"),
+    "odd_interior_path": ("odd", "mnist_interior"),
     "magnitude_extrapolation": ("even", "mnist_extrapolation"),
     "odd_magnitude_extrapolation": ("odd", "mnist_extrapolation"),
 }
@@ -63,6 +64,17 @@ VISION_CONTROL_CONDITIONS = {
     "translation_control": ("translation", "mnist_train"),
 }
 VISION_LINK_TIERS = ("oracle_link", "learned_link")
+
+
+def _vision_methods_for_tier(link_tier: str) -> tuple[str, ...]:
+    """Return the frozen method set for one visual link tier."""
+
+    if link_tier == "oracle_link":
+        return VISION_ANALYTIC_METHODS
+    if link_tier == "learned_link":
+        return VISION_METHODS
+    raise ValueError(f"unknown visual link tier: {link_tier!r}")
+
 
 SYNTHETIC_METRICS = (
     *POSE_METRIC_COLUMNS,
@@ -108,9 +120,45 @@ VISION_REQUIRED_FILES = (
     "link_diagnostics.csv.gz",
     "encoder_covariance.csv.gz",
     "encoder_history.csv",
+    "aggregator_dataset_provenance.csv.gz",
+    "aggregator_training_metadata.csv",
+    "aggregator_training_history.csv.gz",
+    "aggregator_selected_configs.json",
     "mnist_split_indices.csv.gz",
     "dataset_manifest.json",
     "environment.json",
+)
+CALIBRATION_REQUIRED_FILES = (
+    "resolved_config.json",
+    "environment.json",
+    "dataset_manifest.json",
+    "encoder_history.csv",
+    "primitive_diagnostics.csv.gz",
+    "calibration_metrics.json",
+    "gate_report.json",
+    "checkpoints/seed-903_encoder.pt",
+)
+CALIBRATION_SEED = 903
+CALIBRATION_PAIR_CONFIG_FIELDS = (
+    "canvas_size",
+    "train_pairs_per_epoch",
+    "validation_pairs",
+    "pair_train_rotation_range_degrees",
+    "pair_train_translation_range",
+    "encoder_initial_translation",
+    "rotation_loss_scale_degrees",
+    "translation_loss_scale",
+    "batch_size",
+    "max_epochs",
+    "patience",
+    "learning_rate",
+)
+CALIBRATION_CODE_PATHS = (
+    "scripts/calibrate_vision_encoder.py",
+    "src/lie_scan/groups.py",
+    "src/lie_scan/metrics.py",
+    "src/lie_scan/vision.py",
+    "src/lie_scan/vision_experiment.py",
 )
 ANALYSIS_REQUIRED_FILES = (
     "validation_report.json",
@@ -178,6 +226,10 @@ def validate_final_runs(
         synthetic=synthetic_provenance.recorded_config,
         vision=vision_provenance.recorded_config,
     )
+    calibration_report = _validate_vision_calibration_binding(
+        vision_provenance,
+        config_path=supplied_config_path,
+    )
 
     synthetic = pd.read_csv(synthetic_path / "per_sequence.csv.gz")
     synthetic_adjacent = pd.read_csv(synthetic_path / "adjacent_swap.csv.gz")
@@ -214,6 +266,7 @@ def validate_final_runs(
         "vision_input": {
             "root": str(vision_path),
             "complete_sha256": vision_provenance.complete_sha256,
+            "calibration": calibration_report,
             **vision_report,
         },
         "tolerances": {
@@ -390,6 +443,242 @@ def _validate_recorded_git_status(environment: dict[str, Any], *, kind: str) -> 
         )
 
 
+def validate_calibration_artifact(
+    root: str | Path,
+    *,
+    config_path: str | Path,
+    consumer_revision: str | None = None,
+    expected_complete_sha256: str | None = None,
+    require_clean_worktree: bool = False,
+) -> dict[str, Any]:
+    """Validate and bind the prespecified seed-903 encoder calibration before use."""
+
+    calibration_root = Path(root).resolve()
+    complete = validate_complete_artifact(
+        calibration_root,
+        required_files=CALIBRATION_REQUIRED_FILES,
+    )
+    complete_sha256 = sha256_file(calibration_root / "COMPLETE.json")
+    if expected_complete_sha256 is not None and complete_sha256 != expected_complete_sha256:
+        raise ValueError("calibration COMPLETE SHA-256 differs from the recorded vision binding")
+    gate_report = _read_json_mapping(calibration_root / "gate_report.json")
+    gates = gate_report.get("gates")
+    if (
+        complete.get("gate_decision") != "go"
+        or gate_report.get("decision") != "go"
+        or gate_report.get("passed") is not True
+        or not isinstance(gates, dict)
+        or not gates
+        or any(
+            not isinstance(gate, dict) or gate.get("passed") is not True for gate in gates.values()
+        )
+    ):
+        raise ValueError("calibration artifact does not contain a complete all-gates go decision")
+
+    resolved = _read_json_mapping(calibration_root / "resolved_config.json")
+    environment = _read_json_mapping(calibration_root / "environment.json")
+    source_config = resolved.get("source_config")
+    runtime = resolved.get("runtime")
+    gate_specification = resolved.get("gate_specification")
+    if (
+        not isinstance(source_config, dict)
+        or not isinstance(runtime, dict)
+        or not isinstance(gate_specification, dict)
+        or not gate_specification
+    ):
+        raise ValueError("calibration resolved config is incomplete")
+    expected_runtime = {
+        "seed": CALIBRATION_SEED,
+        "dtype": "float32",
+        "split_seed": 0,
+        "train_size": 50_000,
+        "validation_size": 10_000,
+        "diagnostic_pairs_per_primitive": 2_048,
+        "weight_decay": 0.0,
+        "min_delta": 0.0,
+    }
+    for field, expected in expected_runtime.items():
+        _require_equal(runtime.get(field), expected, f"calibration runtime {field}")
+    if not isinstance(runtime.get("device"), str) or not runtime["device"]:
+        raise ValueError("calibration runtime has no device")
+
+    supplied_config_path = Path(config_path).resolve()
+    repository = supplied_config_path.parents[1]
+    current_config = _read_yaml_mapping(supplied_config_path)
+    for config_name, calibration_config in (
+        ("recorded", source_config),
+        ("current", current_config),
+    ):
+        mnist = calibration_config.get("mnist")
+        if not isinstance(mnist, dict):
+            raise ValueError(f"{config_name} calibration config has no MNIST section")
+        for field in CALIBRATION_PAIR_CONFIG_FIELDS:
+            _require_equal(
+                runtime.get(field),
+                mnist.get(field),
+                f"{config_name} calibration pair-training field {field}",
+            )
+    if current_config.get("dtype") != "float32" or source_config.get("dtype") != "float32":
+        raise ValueError("calibration and current visual training must use float32")
+    if CALIBRATION_SEED in set(current_config.get("seeds", [])):
+        raise ValueError("calibration seed must be disjoint from final experiment seeds")
+
+    revision = environment.get("git_revision")
+    recorded_hash = environment.get("config_sha256")
+    recorded_path = environment.get("config_path")
+    try:
+        relative_config = supplied_config_path.relative_to(repository).as_posix()
+    except ValueError as error:
+        raise ValueError("supplied config must be inside the repository") from error
+    if not isinstance(revision, str) or not revision:
+        raise ValueError("calibration environment has no recorded Git revision")
+    if not isinstance(recorded_hash, str) or len(recorded_hash) != 64:
+        raise ValueError("calibration environment has no valid config SHA-256")
+    if not isinstance(recorded_path, str) or not Path(recorded_path).as_posix().endswith(
+        relative_config
+    ):
+        raise ValueError("calibration environment identifies a different config path")
+    recorded_config_bytes = _git_file_bytes(repository, revision, relative_config)
+    if hashlib.sha256(recorded_config_bytes).hexdigest() != recorded_hash:
+        raise ValueError("calibration config hash differs from its recorded Git revision")
+    try:
+        revision_config = yaml.safe_load(recorded_config_bytes)
+    except yaml.YAMLError as error:
+        raise ValueError("calibration revision contains invalid YAML") from error
+    if revision_config != source_config:
+        raise ValueError("calibration resolved config differs from its recorded Git revision")
+    _validate_recorded_git_status(environment, kind="calibration")
+    command = environment.get("command")
+    if (
+        not isinstance(command, list)
+        or not command
+        or Path(str(command[0])).name != "calibrate_vision_encoder.py"
+    ):
+        raise ValueError("calibration environment command is not calibrate_vision_encoder.py")
+
+    if consumer_revision is None:
+        consumer_revision = _git_text(repository, "rev-parse", "HEAD")
+    for relative_path in CALIBRATION_CODE_PATHS:
+        if _git_file_bytes(repository, revision, relative_path) != _git_file_bytes(
+            repository,
+            consumer_revision,
+            relative_path,
+        ):
+            raise ValueError(
+                f"calibration and visual run use incompatible pair-training code: {relative_path}"
+            )
+    if require_clean_worktree:
+        _validate_recorded_git_status(
+            {"git_status_porcelain": _git_text(repository, "status", "--porcelain")},
+            kind="calibration consumer",
+        )
+
+    dataset_manifest = _read_json_mapping(calibration_root / "dataset_manifest.json")
+    if dataset_manifest.get("dataset") != "torchvision.datasets.MNIST" or dataset_manifest.get(
+        "official_partitions_instantiated"
+    ) != ["train"]:
+        raise ValueError("calibration did not isolate the official MNIST test partition")
+    checkpoint = torch.load(
+        calibration_root / "checkpoints" / "seed-903_encoder.pt",
+        map_location="cpu",
+        weights_only=True,
+    )
+    expected_encoder_state = PairTransitionEncoder().state_dict()
+    if (
+        not isinstance(checkpoint, dict)
+        or checkpoint.get("model_type") != "PairTransitionEncoder"
+        or not isinstance(checkpoint.get("state_dict"), dict)
+        or set(checkpoint["state_dict"]) != set(expected_encoder_state)
+    ):
+        raise ValueError("calibration checkpoint does not contain the expected encoder state")
+    for name, expected in expected_encoder_state.items():
+        value = checkpoint["state_dict"][name]
+        if not isinstance(value, torch.Tensor) or value.shape != expected.shape:
+            raise ValueError(f"calibration checkpoint tensor {name!r} has the wrong shape")
+        if value.is_floating_point() and not torch.isfinite(value).all():
+            raise ValueError(f"calibration checkpoint tensor {name!r} is non-finite")
+    return {
+        "root": str(calibration_root),
+        "complete_sha256": complete_sha256,
+        "git_revision": revision,
+        "consumer_revision": consumer_revision,
+        "gate_decision": "go",
+        "seed": CALIBRATION_SEED,
+    }
+
+
+def _validate_vision_calibration_binding(
+    provenance: _RunProvenance,
+    *,
+    config_path: Path,
+) -> dict[str, Any]:
+    binding = provenance.resolved.get("runtime", {}).get("calibration")
+    if not isinstance(binding, dict) or binding.get("bypassed_for_smoke") is not False:
+        raise ValueError("final vision run is not bound to a required calibration artifact")
+    calibration_path = binding.get("path")
+    complete_sha256 = binding.get("complete_sha256")
+    calibration_revision = binding.get("git_revision")
+    if (
+        not isinstance(calibration_path, str)
+        or not calibration_path
+        or not isinstance(complete_sha256, str)
+        or len(complete_sha256) != 64
+        or not isinstance(calibration_revision, str)
+        or not calibration_revision
+    ):
+        raise ValueError("final vision calibration binding is incomplete")
+    repository = config_path.parents[1]
+    root = Path(calibration_path)
+    if not root.is_absolute():
+        root = repository / root
+    report = validate_calibration_artifact(
+        root,
+        config_path=config_path,
+        consumer_revision=str(provenance.environment["git_revision"]),
+        expected_complete_sha256=complete_sha256,
+    )
+    if report["git_revision"] != calibration_revision:
+        raise ValueError("vision runtime records the wrong calibration Git revision")
+    environment_bindings = {
+        "calibration_path": calibration_path,
+        "calibration_complete_sha256": complete_sha256,
+        "calibration_git_revision": calibration_revision,
+    }
+    for field, expected in environment_bindings.items():
+        _require_equal(
+            provenance.environment.get(field),
+            expected,
+            f"vision environment {field}",
+        )
+    return report
+
+
+def _git_file_bytes(repository: Path, revision: str, relative_path: str) -> bytes:
+    completed = subprocess.run(
+        ["git", "show", f"{revision}:{relative_path}"],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        message = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"cannot read {relative_path} at Git revision {revision}: {message}")
+    return completed.stdout
+
+
+def _git_text(repository: Path, *arguments: str) -> str:
+    completed = subprocess.run(
+        ["git", *arguments],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise ValueError(completed.stderr.strip() or f"git {' '.join(arguments)} failed")
+    return completed.stdout.strip()
+
+
 def _validate_synthetic_run(
     root: Path,
     records: pd.DataFrame,
@@ -528,6 +817,7 @@ def _validate_vision_run(
     permutation_lengths = tuple(protocol["sequence_lengths"])
     control_lengths = tuple(protocol["control_sequence_lengths"])
     test_count = int(protocol["test_sequences"])
+    aggregator_protocol = protocol["learned_aggregators"]
     expectations = {
         "seeds": list(seeds),
         "train_pairs_per_epoch": protocol["train_pairs_per_epoch"],
@@ -537,10 +827,16 @@ def _validate_vision_run(
         "control_lengths": list(control_lengths),
         "max_epochs": protocol["max_epochs"],
         "patience": protocol["patience"],
+        "aggregator_train_sequences": aggregator_protocol["train_sequences"],
+        "aggregator_validation_sequences": aggregator_protocol["validation_sequences"],
+        "aggregator_sequence_lengths": aggregator_protocol["sequence_lengths"],
+        "aggregator_render_batch_size": aggregator_protocol["render_batch_size"],
+        "aggregator_encoder_batch_size": protocol["batch_size"],
     }
     for name, expected in expectations.items():
         _require_equal(runtime.get(name), expected, f"vision runtime {name}")
     _validate_vision_velocity_regimes(runtime, protocol)
+    _validate_vision_candidates(runtime, protocol)
 
     schedule = (
         *(
@@ -552,12 +848,8 @@ def _validate_vision_run(
     )
     expected_groups = {
         (seed, condition, length, tier, method)
-        for seed, (condition, length), tier, method in product(
-            seeds,
-            schedule,
-            VISION_LINK_TIERS,
-            VISION_METHODS,
-        )
+        for seed, (condition, length), tier in product(seeds, schedule, VISION_LINK_TIERS)
+        for method in _vision_methods_for_tier(tier)
     }
     table_report = validate_result_table(
         records,
@@ -582,7 +874,9 @@ def _validate_vision_run(
         pairing_columns=("seed", "evaluation_condition", "sequence_length", "sequence_id"),
         pair_member_columns=("link_tier", "method"),
         expected_pair_members={
-            (tier, method) for tier, method in product(VISION_LINK_TIERS, VISION_METHODS)
+            (tier, method)
+            for tier in VISION_LINK_TIERS
+            for method in _vision_methods_for_tier(tier)
         },
         shared_columns=("sample_seed", "base_index", "digit_label", "condition", "velocity_regime"),
     )
@@ -605,13 +899,13 @@ def _validate_vision_run(
     adjacent_lengths = tuple(length for length in permutation_lengths if length % 6 == 0)
     adjacent_groups = {
         (seed, length, regime, tier, method)
-        for seed, length, regime, tier, method in product(
+        for seed, length, regime, tier in product(
             seeds,
             adjacent_lengths,
             ("mnist_train", "mnist_extrapolation"),
             VISION_LINK_TIERS,
-            VISION_METHODS,
         )
+        for method in _vision_methods_for_tier(tier)
     }
     adjacent_report = validate_result_table(
         adjacent,
@@ -631,13 +925,23 @@ def _validate_vision_run(
             "seed",
             "sequence_length",
             "velocity_regime",
-            "link_tier",
             "sequence_id",
         ),
-        pair_member_columns=("method",),
-        expected_pair_members={(method,) for method in VISION_METHODS},
-        shared_columns=("sample_seed", "target_pair_gap", "device", "pose_dtype"),
+        pair_member_columns=("link_tier", "method"),
+        expected_pair_members={
+            (tier, method)
+            for tier in VISION_LINK_TIERS
+            for method in _vision_methods_for_tier(tier)
+        },
+        shared_columns=("sample_seed",),
     )
+    adjacent_shared = adjacent.groupby(
+        ["seed", "sequence_length", "velocity_regime", "link_tier", "sequence_id"],
+        observed=True,
+        sort=False,
+    )[["target_pair_gap", "device", "pose_dtype"]].nunique(dropna=False)
+    if adjacent_shared.gt(1).any(axis=1).any():
+        raise ValueError("vision adjacent methods do not share tier-local targets or runtime")
     _validate_exact_sequence_ids(
         adjacent,
         group_columns=("seed", "sequence_length", "velocity_regime", "link_tier", "method"),
@@ -666,8 +970,9 @@ def _validate_vision_run(
         protocol=protocol,
         runtime=runtime,
     )
-    checkpoint_report = _validate_vision_checkpoints(root, seeds=seeds)
     dataset_report = _validate_mnist_dataset_records(root)
+    aggregator_report = _validate_visual_aggregator_training(root, resolved)
+    checkpoint_report = _validate_vision_checkpoints(root, seeds=seeds)
     history_report = _validate_encoder_history(root, seeds=seeds, protocol=protocol)
     return {
         "expected_result_rows": len(expected_groups) * test_count,
@@ -685,6 +990,7 @@ def _validate_vision_run(
         "encoder_covariance": covariance_report,
         "checkpoints": checkpoint_report,
         "dataset": dataset_report,
+        "aggregator_training": aggregator_report,
         "encoder_history": history_report,
     }
 
@@ -707,6 +1013,33 @@ def _validate_synthetic_candidates(runtime: dict[str, Any], protocol: dict[str, 
         for hidden, learning_rate in product(gru["hidden_sizes"], gru["learning_rates"])
     ]
     _require_equal(runtime.get("candidate_configs"), expected, "synthetic candidate grid")
+
+
+def _validate_vision_candidates(runtime: dict[str, Any], protocol: dict[str, Any]) -> None:
+    aggregator = protocol["learned_aggregators"]
+    expected = [
+        {
+            "hidden_size": hidden,
+            "learning_rate": learning_rate,
+            "batch_size": aggregator["batch_size"],
+            "max_epochs": aggregator["max_epochs"],
+            "patience": aggregator["patience"],
+            "weight_decay": 0.0,
+            "min_delta": 0.0,
+            "gradient_clip_norm": 1.0,
+            "num_layers": 1,
+            "translation_scale": 1.0,
+        }
+        for hidden, learning_rate in product(
+            aggregator["hidden_sizes"],
+            aggregator["learning_rates"],
+        )
+    ]
+    _require_equal(
+        runtime.get("aggregator_candidate_configs"),
+        expected,
+        "vision aggregator candidate grid",
+    )
 
 
 def _validate_synthetic_velocity_regimes(runtime: dict[str, Any], protocol: dict[str, Any]) -> None:
@@ -733,7 +1066,7 @@ def _validate_vision_velocity_regimes(runtime: dict[str, Any], protocol: dict[st
             "rotation_degrees": protocol["sequence_train_rotation_degrees"],
             "translation_magnitudes": protocol["sequence_train_translation"],
         },
-        "mnist_interpolation": {
+        "mnist_interior": {
             "rotation_degrees": protocol["sequence_interpolation_rotation_degrees"],
             "translation_magnitudes": protocol["sequence_interpolation_translation"],
         },
@@ -1050,6 +1383,318 @@ def _validate_synthetic_training(root: Path, resolved: dict[str, Any]) -> dict[s
     }
 
 
+def _validate_visual_aggregator_training(
+    root: Path,
+    resolved: dict[str, Any],
+) -> dict[str, int]:
+    """Validate visual sequence-data provenance and validation-only model selection."""
+
+    provenance = pd.read_csv(root / "aggregator_dataset_provenance.csv.gz")
+    metadata = pd.read_csv(root / "aggregator_training_metadata.csv")
+    history = pd.read_csv(root / "aggregator_training_history.csv.gz")
+    selected = json.loads((root / "aggregator_selected_configs.json").read_text(encoding="utf-8"))
+    if not isinstance(selected, list) or not all(isinstance(row, dict) for row in selected):
+        raise ValueError("aggregator_selected_configs.json must contain a list of objects")
+
+    config = resolved["source_config"]
+    runtime = resolved["runtime"]
+    protocol = config["mnist"]["learned_aggregators"]
+    seeds = tuple(config["seeds"])
+    lengths = tuple(protocol["sequence_lengths"])
+    candidates = runtime["aggregator_candidate_configs"]
+    split_counts = {
+        "train": int(protocol["train_sequences"]),
+        "validation": int(protocol["validation_sequences"]),
+    }
+    provenance_required = {
+        "seed",
+        "split",
+        "official_partition",
+        "sequence_length",
+        "sequence_id",
+        "chunk_id",
+        "chunk_seed",
+        "base_index",
+        "digit_label",
+        "condition",
+        "velocity_regime",
+        "link_source",
+        "training_target",
+        "pose_frame",
+        "composition_convention",
+    }
+    missing_provenance = provenance_required - set(provenance)
+    if missing_provenance:
+        raise ValueError(
+            f"visual aggregator provenance is missing columns: {sorted(missing_provenance)}"
+        )
+    if provenance.duplicated(["seed", "split", "sequence_length", "sequence_id"]).any():
+        raise ValueError("visual aggregator provenance contains duplicate sequence identifiers")
+    if set(provenance["seed"]) != set(seeds):
+        raise ValueError("visual aggregator provenance does not contain exactly the final seeds")
+    if set(provenance["split"]) != set(split_counts):
+        raise ValueError("visual aggregator provenance has an unknown data split")
+    if set(provenance["sequence_length"]) != set(lengths):
+        raise ValueError("visual aggregator provenance has an unknown sequence length")
+    expected_cells = {
+        (seed, split, length): split_counts[split] // len(lengths)
+        for seed, split, length in product(seeds, split_counts, lengths)
+    }
+    actual_cells = provenance.groupby(["seed", "split", "sequence_length"], observed=True).size()
+    if actual_cells.to_dict() != expected_cells:
+        raise ValueError("visual aggregator provenance has the wrong split/length counts")
+    for (seed, split, length), count in expected_cells.items():
+        cell = provenance.loc[
+            (provenance["seed"] == seed)
+            & (provenance["split"] == split)
+            & (provenance["sequence_length"] == length)
+        ].sort_values("sequence_id")
+        if not np.array_equal(cell["sequence_id"].to_numpy(dtype=np.int64), np.arange(count)):
+            raise ValueError("visual aggregator sequence IDs are not complete and contiguous")
+        expected_chunk_ids = np.arange(count, dtype=np.int64) // int(
+            runtime["aggregator_render_batch_size"]
+        )
+        if not np.array_equal(cell["chunk_id"].to_numpy(dtype=np.int64), expected_chunk_ids):
+            raise ValueError("visual aggregator chunk IDs differ from deterministic chunking")
+        split_index = ("train", "validation").index(split)
+        length_index = lengths.index(length)
+        expected_chunk_seeds = (
+            int(seed) * 5_000_011
+            + split_index * 500_009
+            + length_index * 50_021
+            + expected_chunk_ids
+        )
+        if not np.array_equal(
+            cell["chunk_seed"].to_numpy(dtype=np.int64),
+            expected_chunk_seeds,
+        ):
+            raise ValueError("visual aggregator chunk seeds differ from the frozen derivation")
+    if (
+        set(provenance["official_partition"]) != {"train"}
+        or set(provenance["condition"]) != {"even"}
+        or set(provenance["velocity_regime"]) != {"mnist_train"}
+        or set(provenance["link_source"]) != {"frozen_pair_encoder"}
+        or set(provenance["training_target"]) != {"exact_relative_prefix"}
+        or set(provenance["pose_frame"]) != {"canvas_world_relative_to_oracle_initial_pose"}
+        or set(provenance["composition_convention"]) != {"current_link_left_multiplies_prefix"}
+    ):
+        raise ValueError("visual aggregator provenance records the wrong data-generating process")
+    if not provenance["digit_label"].between(0, 9).all():
+        raise ValueError("visual aggregator digit labels must lie in [0, 9]")
+
+    split_table = pd.read_csv(root / "mnist_split_indices.csv.gz")
+    official_training = split_table.loc[
+        split_table["subset"].isin(("train", "validation")),
+        ["subset", "official_index", "digit_label"],
+    ].rename(
+        columns={
+            "subset": "split",
+            "official_index": "base_index",
+            "digit_label": "expected_digit_label",
+        }
+    )
+    joined = provenance.merge(
+        official_training,
+        on=["split", "base_index"],
+        how="left",
+        validate="many_to_one",
+    )
+    if (
+        joined["expected_digit_label"].isna().any()
+        or not joined["digit_label"].eq(joined["expected_digit_label"]).all()
+    ):
+        raise ValueError("visual aggregator provenance does not match official-train split records")
+    for seed in seeds:
+        seed_rows = provenance.loc[provenance["seed"] == seed]
+        train_images = set(seed_rows.loc[seed_rows["split"] == "train", "base_index"])
+        validation_images = set(seed_rows.loc[seed_rows["split"] == "validation", "base_index"])
+        if train_images & validation_images:
+            raise ValueError("visual aggregator training and validation image identities overlap")
+
+    expected_keys = {
+        (seed, model, candidate_index)
+        for seed, model, candidate_index in product(
+            seeds,
+            LEARNED_METHODS,
+            range(len(candidates)),
+        )
+    }
+    required_metadata = {
+        "seed",
+        "model",
+        "candidate_index",
+        "selected",
+        "selection_metric",
+        "link_source",
+        "training_target",
+        "pose_frame",
+        "composition_convention",
+        "device",
+        "dtype",
+        "parameter_count",
+        "model_initialization_seed",
+        "minibatch_seed",
+        "initial_train_loss",
+        "initial_validation_loss",
+        "best_validation_loss",
+        "restored_train_loss",
+        "restored_validation_loss",
+        "best_epoch",
+        "epochs_trained",
+        "stopped_early",
+        *candidates[0],
+    }
+    missing_metadata = required_metadata - set(metadata)
+    if missing_metadata:
+        raise ValueError(
+            f"visual aggregator training metadata is missing columns: {sorted(missing_metadata)}"
+        )
+    actual_keys = set(metadata[["seed", "model", "candidate_index"]].itertuples(False, None))
+    if (
+        actual_keys != expected_keys
+        or metadata.duplicated(["seed", "model", "candidate_index"]).any()
+    ):
+        raise ValueError("visual aggregator metadata does not contain the exact candidate grid")
+    if (
+        not metadata["selection_metric"].eq("validation_loss").all()
+        or not metadata["link_source"].eq("frozen_pair_encoder").all()
+        or not metadata["training_target"].eq("exact_relative_prefix").all()
+        or not metadata["pose_frame"].eq("canvas_world_relative_to_oracle_initial_pose").all()
+        or not metadata["composition_convention"].eq("current_link_left_multiplies_prefix").all()
+        or not metadata["device"].eq(runtime["device"]).all()
+        or not metadata["dtype"].eq(config["dtype"]).all()
+    ):
+        raise ValueError("visual aggregator selection metadata records the wrong runtime")
+    numeric_metadata = (
+        "parameter_count",
+        "model_initialization_seed",
+        "minibatch_seed",
+        "initial_train_loss",
+        "initial_validation_loss",
+        "best_validation_loss",
+        "restored_train_loss",
+        "restored_validation_loss",
+        "best_epoch",
+        "epochs_trained",
+    )
+    _validate_finite(metadata, numeric_metadata, "visual aggregator metadata")
+    _validate_nonnegative(metadata, numeric_metadata, "visual aggregator metadata")
+    for row in metadata.itertuples(index=False):
+        expected_candidate = candidates[int(row.candidate_index)]
+        for field, expected in expected_candidate.items():
+            if getattr(row, field) != expected:
+                raise ValueError("visual aggregator candidate values differ from runtime")
+        model_index = LEARNED_METHODS.index(str(row.model))
+        expected_model_seed = (
+            int(row.seed) * 7_000_027
+            + model_index * 70_001
+            + int(row.hidden_size) * 101
+            + int(row.num_layers)
+        ) % (2**63 - 1)
+        expected_minibatch_seed = (int(row.seed) * 7_000_027 + model_index * 70_001 + 777) % (
+            2**63 - 1
+        )
+        if (
+            int(row.model_initialization_seed) != expected_model_seed
+            or int(row.minibatch_seed) != expected_minibatch_seed
+        ):
+            raise ValueError("visual aggregator training seeds differ from the frozen derivation")
+        expected_model = _visual_aggregator_architecture(
+            str(row.model),
+            hidden_size=int(row.hidden_size),
+            num_layers=int(row.num_layers),
+        )
+        expected_parameter_count = sum(
+            parameter.numel()
+            for parameter in expected_model.parameters()
+            if parameter.requires_grad
+        )
+        if int(row.parameter_count) != expected_parameter_count:
+            raise ValueError("visual aggregator metadata records the wrong parameter count")
+        if not np.isclose(row.restored_validation_loss, row.best_validation_loss, atol=1e-7):
+            raise ValueError("restored visual aggregator is not its best validation checkpoint")
+
+    selected_rows = metadata.loc[metadata["selected"].astype(bool)]
+    selected_counts = selected_rows.groupby(["seed", "model"], observed=True).size()
+    if len(selected_counts) != len(seeds) * len(LEARNED_METHODS) or not selected_counts.eq(1).all():
+        raise ValueError("visual aggregator selection must choose one candidate per seed/model")
+    for (_, _), group in metadata.groupby(["seed", "model"], sort=False, observed=True):
+        minimum_index = int(group.sort_values("candidate_index")["best_validation_loss"].idxmin())
+        if not bool(metadata.loc[minimum_index, "selected"]):
+            raise ValueError("selected visual aggregator does not minimize validation loss")
+    expected_selected = {
+        (int(row.seed), str(row.model)): {field: getattr(row, field) for field in candidates[0]}
+        for row in selected_rows.itertuples(index=False)
+    }
+    actual_selected: dict[tuple[int, str], dict[str, Any]] = {}
+    for row in selected:
+        try:
+            key = (int(row["seed"]), str(row["model"]))
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("visual selected config has no valid seed/model") from error
+        if key in actual_selected:
+            raise ValueError("aggregator_selected_configs.json has duplicate seed/model rows")
+        actual_selected[key] = {field: row.get(field) for field in candidates[0]}
+    if actual_selected != expected_selected:
+        raise ValueError("aggregator_selected_configs.json differs from selection metadata")
+
+    history_required = {
+        "seed",
+        "model",
+        "candidate_index",
+        "epoch",
+        "train_loss",
+        "validation_loss",
+        "is_best",
+        "selected",
+    }
+    missing_history = history_required - set(history)
+    if missing_history:
+        raise ValueError(f"visual aggregator history is missing: {sorted(missing_history)}")
+    _validate_finite(history, ("train_loss", "validation_loss"), "visual aggregator history")
+    _validate_nonnegative(
+        history,
+        ("train_loss", "validation_loss"),
+        "visual aggregator history",
+    )
+    if history.duplicated(["seed", "model", "candidate_index", "epoch"]).any():
+        raise ValueError("visual aggregator history contains duplicate epochs")
+    metadata_index = metadata.set_index(["seed", "model", "candidate_index"])
+    history_groups = history.groupby(
+        ["seed", "model", "candidate_index"], observed=True, sort=False
+    )
+    for key, group in history_groups:
+        if key not in metadata_index.index:
+            raise ValueError("visual aggregator history contains an unknown candidate")
+        metadata_row = metadata_index.loc[key]
+        expected_epochs = np.arange(int(metadata_row["epochs_trained"]) + 1)
+        actual_epochs = np.sort(group["epoch"].to_numpy(dtype=np.int64))
+        if not np.array_equal(actual_epochs, expected_epochs):
+            raise ValueError("visual aggregator history epochs are not complete and contiguous")
+        if group["selected"].astype(bool).nunique() != 1 or bool(group["selected"].iloc[0]) != bool(
+            metadata_row["selected"]
+        ):
+            raise ValueError("visual aggregator history selected flag differs from metadata")
+        if not np.isclose(
+            float(group["validation_loss"].min()),
+            float(metadata_row["best_validation_loss"]),
+            atol=1e-7,
+        ):
+            raise ValueError("visual aggregator history omits the reported validation minimum")
+        if int(metadata_row["best_epoch"]) not in set(
+            group.loc[group["is_best"].astype(bool), "epoch"]
+        ):
+            raise ValueError("visual aggregator best epoch is not marked as a checkpoint")
+    if len(history_groups) != len(expected_keys):
+        raise ValueError("visual aggregator history omits candidate histories")
+    return {
+        "dataset_rows": int(len(provenance)),
+        "candidate_rows": int(len(metadata)),
+        "history_rows": int(len(history)),
+        "selected_rows": int(len(selected_rows)),
+    }
+
+
 def _validate_vision_semantics(
     records: pd.DataFrame,
     *,
@@ -1292,7 +1937,25 @@ def _validate_link_diagnostics(
 
 def _validate_vision_checkpoints(root: Path, *, seeds: tuple[int, ...]) -> dict[str, int]:
     checkpoint_root = root / "checkpoints"
-    expected_files = {f"seed-{seed}_encoder.pt" for seed in seeds}
+    selected = json.loads((root / "aggregator_selected_configs.json").read_text(encoding="utf-8"))
+    if not isinstance(selected, list) or not all(isinstance(row, dict) for row in selected):
+        raise ValueError("aggregator selected configs must be a list of objects")
+    expected_selected_keys = set(product(seeds, LEARNED_METHODS))
+    selected_by_key: dict[tuple[int, str], dict[str, Any]] = {}
+    for row in selected:
+        try:
+            key = (int(row["seed"]), str(row["model"]))
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("aggregator selected config has no valid seed/model") from error
+        if key in selected_by_key:
+            raise ValueError("aggregator selected configs contain duplicate seed/model rows")
+        selected_by_key[key] = row
+    if set(selected_by_key) != expected_selected_keys:
+        raise ValueError("aggregator selected configs differ from the final seed/model grid")
+    expected_files = {
+        *(f"seed-{seed}_encoder.pt" for seed in seeds),
+        *(f"seed-{seed}_{model}.pt" for seed, model in expected_selected_keys),
+    }
     actual_files = {
         path.name
         for path in checkpoint_root.glob("*.pt")
@@ -1304,10 +1967,40 @@ def _validate_vision_checkpoints(root: Path, *, seeds: tuple[int, ...]) -> dict[
             f"missing={sorted(expected_files - actual_files)}, "
             f"extra={sorted(actual_files - expected_files)}"
         )
-    expected_state = PairTransitionEncoder().state_dict()
-    for filename in expected_files:
-        _validate_checkpoint_state(checkpoint_root / filename, expected_state=expected_state)
+    expected_encoder_state = PairTransitionEncoder().state_dict()
+    for seed in seeds:
+        _validate_checkpoint_state(
+            checkpoint_root / f"seed-{seed}_encoder.pt",
+            expected_state=expected_encoder_state,
+        )
+    for (seed, model_name), selected_config in selected_by_key.items():
+        model = _visual_aggregator_architecture(
+            model_name,
+            hidden_size=int(selected_config["hidden_size"]),
+            num_layers=int(selected_config["num_layers"]),
+        )
+        _validate_checkpoint_state(
+            checkpoint_root / f"seed-{seed}_{model_name}.pt",
+            expected_state=model.state_dict(),
+        )
     return {"checkpoint_files": len(expected_files)}
+
+
+def _visual_aggregator_architecture(
+    model_name: str,
+    *,
+    hidden_size: int,
+    num_layers: int,
+) -> torch.nn.Module:
+    if model_name == "gru":
+        return GRUPoseIntegrator(hidden_size, num_layers=num_layers)
+    if num_layers != 1:
+        raise ValueError(f"visual aggregator {model_name} requires num_layers=1")
+    if model_name == "independent_flow_gru":
+        return IndependentFlowGRU(hidden_size)
+    if model_name == "learned_pose_composer":
+        return LearnedPoseComposer(hidden_size)
+    raise ValueError(f"unknown visual aggregator checkpoint model: {model_name}")
 
 
 def _validate_checkpoint_state(

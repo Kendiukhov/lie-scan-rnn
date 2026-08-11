@@ -22,3 +22,6 @@ pre_mnist_geometry_probe,903,cpu,2026-08-11T17:32:32+00:00,2026-08-11T17:32:32+0
 pre_mnist_loss_scale_probe,903,cpu,2026-08-11T17:32:32+00:00,2026-08-11T17:32:32+00:00,4.6,completed,"Retrospective timing; execution timestamps were not captured. No model training or accelerator use."
 pre_mnist_data_path_probe,903,cpu,2026-08-11T17:32:32+00:00,2026-08-11T17:32:32+00:00,4.1,failed,"Retrospective timing for a failed data-path lookup before using the existing MNIST mirror; execution timestamps were not captured."
 synthetic_final,,mps,2026-08-11T17:10:47.790557+00:00,2026-08-11T17:53:56.065461+00:00,2588.256186,completed,"seeds=[11, 23, 47]"
+mnist_encoder_smoke,11,cpu,2026-08-11T18:46:41.870348+00:00,2026-08-11T18:46:42.791141+00:00,0.920806,completed,
+mnist_aggregator_selection_smoke,11,cpu,2026-08-11T18:46:42.798213+00:00,2026-08-11T18:46:43.657991+00:00,0.859782,completed,
+mnist_evaluation_smoke,11,cpu,2026-08-11T18:46:43.660105+00:00,2026-08-11T18:46:46.083969+00:00,2.423865,completed,

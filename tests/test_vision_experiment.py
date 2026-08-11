@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import inspect
 import math
 
+import pandas as pd
 import pytest
 import torch
 from torch import nn
@@ -11,6 +13,7 @@ from lie_scan.groups import compose, from_angle_translation, inverse
 from lie_scan.metrics import per_sequence_pose_metrics
 from lie_scan.scan import serial_prefix
 from lie_scan.synthetic import VelocityRegime, sample_control_batch, sample_repeated_word_batch
+from lie_scan.synthetic_experiment import TrainingConfig
 from lie_scan.vision import act_image, render_pose_sequence
 from lie_scan.vision_experiment import (
     COVARIANCE_RESULT_COLUMNS,
@@ -24,10 +27,12 @@ from lie_scan.vision_experiment import (
     evaluate_vision_sequences,
     load_mnist_splits,
     local_link_diagnostics,
+    prepare_visual_aggregator_data,
     sample_rendered_sequences,
     sample_time_varying_frame_changes,
     stratified_split_indices,
     train_pair_transition_encoder,
+    tune_visual_aggregators,
 )
 
 
@@ -415,9 +420,9 @@ def test_evaluation_shares_links_and_returns_tidy_pose_and_image_rows() -> None:
 
     assert encoder.call_count == 1
     assert first_recorder.input_pointers == second_recorder.input_pointers
-    assert len(first_recorder.input_pointers) == 2  # one oracle tier and one learned tier
+    assert len(first_recorder.input_pointers) == 1  # learned aggregators only see learned links
     assert tuple(rows.columns) == RESULT_COLUMNS
-    assert len(rows) == 2 * 2 * 7
+    assert len(rows) == 2 * (5 + 7)
     assert set(rows["link_tier"]) == {"oracle_link", "learned_link"}
     assert set(rows["method"]) == {
         "lie_scan",
@@ -428,6 +433,9 @@ def test_evaluation_shares_links_and_returns_tidy_pose_and_image_rows() -> None:
         "learned_a",
         "learned_b",
     }
+    assert set(rows.query("link_tier == 'oracle_link'")["method"]) == set(
+        experiment.STANDARD_AGGREGATORS
+    )
     assert set(rows["digit_label"]) == {3, 9}
     assert set(rows["pose_frame"]) == {"absolute_canvas"}
     assert not rows[[*POSE_METRIC_COLUMNS, *IMAGE_METRIC_COLUMNS]].isna().any().any()
@@ -602,6 +610,7 @@ def test_primary_pose_metrics_use_absolute_canvas_poses() -> None:
     aggregator = _RotationBiasedAggregator()
     rows = evaluate_vision_sequences(
         sequences,
+        encoder=_FixedLinkEncoder(programs.links.to(torch.float32)),
         learned_aggregators={"rotation_biased": aggregator},
         batch_size=1,
     )
@@ -609,7 +618,7 @@ def test_primary_pose_metrics_use_absolute_canvas_poses() -> None:
     predicted_relative = aggregator(programs.links)
     predicted_absolute = compose(predicted_relative, sequences.initial_poses[:, None])
     expected = per_sequence_pose_metrics(predicted_absolute, sequences.absolute_target_poses)
-    reported = rows.query("link_tier == 'oracle_link' and method == 'rotation_biased'").iloc[0]
+    reported = rows.query("link_tier == 'learned_link' and method == 'rotation_biased'").iloc[0]
     for metric_name in POSE_METRIC_COLUMNS:
         assert reported[metric_name] == pytest.approx(float(expected[metric_name][0]))
 
@@ -617,6 +626,138 @@ def test_primary_pose_metrics_use_absolute_canvas_poses() -> None:
     assert reported["final_translation_error"] != pytest.approx(
         float(relative["final_translation_error"][0])
     )
+
+
+def test_learned_aggregators_require_and_only_consume_learned_links() -> None:
+    programs = sample_repeated_word_batch(
+        batch_size=1,
+        num_words=1,
+        parity="even",
+        velocity_regime=VelocityRegime((5.0,), (0.03,)),
+        seed=71,
+    )
+    sequences = build_rendered_sequences(
+        _asymmetric_images(1),
+        torch.tensor([2]),
+        programs,
+        seed=71,
+        canvas_size=19,
+    )
+    with pytest.raises(ValueError, match="learned-link encoder"):
+        evaluate_vision_sequences(
+            sequences,
+            learned_aggregators={"learned": _RecordingSerialAggregator()},
+        )
+
+
+def test_visual_aggregator_data_is_deterministic_disjoint_and_has_no_test_api() -> None:
+    assert "test" not in inspect.signature(prepare_visual_aggregator_data).parameters
+    images = _asymmetric_images(12)
+    labels = torch.arange(12) % 10
+    training = experiment.ImagePartition(
+        images=images[:8],
+        labels=labels[:8],
+        base_indices=torch.arange(8),
+        official_partition="train",
+    )
+    validation = experiment.ImagePartition(
+        images=images[8:],
+        labels=labels[8:],
+        base_indices=torch.arange(8, 12),
+        official_partition="train",
+    )
+    encoder = experiment.PairTransitionEncoder()
+    options = {
+        "seed": 11,
+        "training_sequences": 8,
+        "validation_sequences": 4,
+        "sequence_lengths": (6, 12),
+        "render_batch_size": 2,
+        "encoder_batch_size": 4,
+        "canvas_size": 19,
+        "initial_translation_range": (-0.1, 0.1),
+        "velocity_regime": VelocityRegime((4.0,), (0.03,)),
+        "device": "cpu",
+    }
+    first = prepare_visual_aggregator_data(encoder, training, validation, **options)
+    second = prepare_visual_aggregator_data(encoder, training, validation, **options)
+
+    assert sum(batch.links.shape[0] for batch in first.training_batches) == 8
+    assert sum(batch.links.shape[0] for batch in first.validation_batches) == 4
+    assert first.provenance.groupby(["split", "sequence_length"]).size().to_dict() == {
+        ("train", 6): 4,
+        ("train", 12): 4,
+        ("validation", 6): 2,
+        ("validation", 12): 2,
+    }
+    assert set(first.provenance.query("split == 'train'")["base_index"]).isdisjoint(
+        first.provenance.query("split == 'validation'")["base_index"]
+    )
+    assert set(first.provenance["training_target"]) == {"exact_relative_prefix"}
+    assert set(first.provenance["pose_frame"]) == {"canvas_world_relative_to_oracle_initial_pose"}
+    assert set(first.provenance["composition_convention"]) == {
+        "current_link_left_multiplies_prefix"
+    }
+    pd.testing.assert_frame_equal(first.provenance, second.provenance)
+    for left, right in zip(
+        (*first.training_batches, *first.validation_batches),
+        (*second.training_batches, *second.validation_batches),
+        strict=True,
+    ):
+        torch.testing.assert_close(left.links, right.links)
+        torch.testing.assert_close(left.targets, right.targets)
+
+    with pytest.raises(ValueError, match="official training partition"):
+        prepare_visual_aggregator_data(
+            encoder,
+            training,
+            experiment.ImagePartition(
+                images=validation.images,
+                labels=validation.labels,
+                base_indices=validation.base_indices,
+                official_partition="test",
+            ),
+            **options,
+        )
+
+
+def test_visual_aggregator_selection_uses_validation_only_and_returns_all_models() -> None:
+    assert "test" not in inspect.signature(tune_visual_aggregators).parameters
+    batch = sample_repeated_word_batch(
+        6,
+        1,
+        parity="even",
+        velocity_regime=VelocityRegime((5.0,), (0.03,)),
+        seed=91,
+    )
+    selection = tune_visual_aggregators(
+        training_batches=(batch,),
+        validation_batches=(batch,),
+        candidate_configs=(
+            TrainingConfig(
+                hidden_size=8,
+                learning_rate=1e-3,
+                batch_size=3,
+                max_epochs=1,
+                patience=1,
+            ),
+        ),
+        seed=91,
+        device="cpu",
+        dtype="float32",
+    )
+
+    assert set(selection.models) == {
+        "gru",
+        "independent_flow_gru",
+        "learned_pose_composer",
+    }
+    assert set(selection.selected_configs) == set(selection.models)
+    assert len(selection.metadata) == 3
+    assert selection.metadata["selected"].all()
+    assert set(selection.metadata["selection_metric"]) == {"validation_loss"}
+    assert set(selection.metadata["training_target"]) == {"exact_relative_prefix"}
+    assert set(selection.history["epoch"]) == {0, 1}
 
 
 @pytest.mark.skipif(
