@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from lie_scan.metrics import landmark_rmse
 from lie_scan.provenance import (
     ComputeInterval,
     environment_manifest,
+    sha256_file,
     write_dataframe,
     write_json,
 )
@@ -75,6 +77,37 @@ def main() -> None:
     manifest = environment_manifest(repository=repository, config_path=arguments.config)
     splits = load_mnist_splits(arguments.data_root, download=arguments.download)
     arguments.output.mkdir(parents=True)
+    write_dataframe(
+        arguments.output / "mnist_split_indices.csv.gz",
+        pd.concat(
+            (
+                _partition_records(splits.train, "train"),
+                _partition_records(splits.validation, "validation"),
+                _partition_records(splits.test, "test"),
+            ),
+            ignore_index=True,
+        ),
+    )
+    raw_root = arguments.data_root / "MNIST" / "raw"
+    write_json(
+        arguments.output / "dataset_manifest.json",
+        {
+            "dataset": "torchvision.datasets.MNIST",
+            "split_seed": 0,
+            "train_base_indices_sha256": _tensor_sha256(splits.train.base_indices),
+            "validation_base_indices_sha256": _tensor_sha256(splits.validation.base_indices),
+            "test_base_indices_sha256": _tensor_sha256(splits.test.base_indices),
+            "raw_files": [
+                {
+                    "path": str(path.relative_to(arguments.data_root)),
+                    "bytes": path.stat().st_size,
+                    "sha256": sha256_file(path),
+                }
+                for path in sorted(raw_root.glob("*"))
+                if path.is_file() and not path.name.startswith("._")
+            ],
+        },
+    )
     checkpoint_root = repository / "artifacts" / "checkpoints" / arguments.output.name
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     ledger = repository / "artifacts" / "compute_ledger.csv"
@@ -333,6 +366,21 @@ def evaluate_adjacent_swaps(
                             )
                         )
     return pd.concat(frames, ignore_index=True)
+
+
+def _partition_records(partition: ImagePartition, subset: str) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "subset": subset,
+            "official_partition": partition.official_partition,
+            "official_index": partition.base_indices.cpu().numpy(),
+            "digit_label": partition.labels.cpu().numpy(),
+        }
+    )
+
+
+def _tensor_sha256(value: torch.Tensor) -> str:
+    return hashlib.sha256(value.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
 
 
 if __name__ == "__main__":
