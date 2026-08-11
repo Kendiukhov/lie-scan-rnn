@@ -17,7 +17,6 @@ references/source_papers/
 # Model checkpoints are reproducible but too large for Git.
 artifacts/checkpoints/
 
-# LaTeX intermediates; the final manuscript PDF is retained.
-paper/build/*
-!paper/build/main.pdf
+# LaTeX intermediates; the final manuscript PDF is retained under output/pdf/.
+paper/build/
 output/pdf/rendered/
