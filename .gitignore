@@ -1,0 +1,23 @@
+.DS_Store
+._*
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.coverage
+htmlcov/
+
+# Downloaded data and non-evidential scratch files.
+data/raw/
+tmp/
+references/source_papers/
+
+# Model checkpoints are reproducible but too large for Git.
+artifacts/checkpoints/
+
+# LaTeX intermediates; the final manuscript PDF is retained.
+paper/build/*
+!paper/build/main.pdf
+output/pdf/rendered/

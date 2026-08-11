@@ -1,0 +1,9 @@
+task,seed,device,started_at_utc,ended_at_utc,wall_seconds,status,notes
+algebra_and_raster_audits,11,cpu,2026-08-11T15:50:18.342310+00:00,2026-08-11T15:50:19.138576+00:00,0.796275,completed,
+precommit_debug_calibrations,,mps,2026-08-11T16:07:05+00:00,2026-08-11T16:07:05+00:00,90.010228,completed,"Retrospective sum of three non-evidential calibration timers (6.135120 + 34.392413 + 49.482695 s); execution timestamps were not captured, so logging time is shown."
+synthetic_smoke,,mps,2026-08-11T16:13:27.310877+00:00,2026-08-11T16:13:30.781308+00:00,3.470416,completed,seeds=[11]
+mnist_encoder_smoke,11,mps,2026-08-11T16:13:42.578575+00:00,2026-08-11T16:13:43.089469+00:00,0.510900,completed,
+mnist_evaluation_smoke,11,mps,2026-08-11T16:13:43.101267+00:00,2026-08-11T16:13:44.185523+00:00,1.084256,completed,
+synthetic_smoke,,mps,2026-08-11T16:16:01.417589+00:00,2026-08-11T16:16:04.997118+00:00,3.579517,completed,seeds=[11]
+mnist_encoder_smoke,11,mps,2026-08-11T16:17:13.924456+00:00,2026-08-11T16:17:14.877139+00:00,0.952684,completed,
+mnist_evaluation_smoke,11,mps,2026-08-11T16:17:14.889737+00:00,2026-08-11T16:17:15.982330+00:00,1.092593,completed,

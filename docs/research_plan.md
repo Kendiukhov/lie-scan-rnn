@@ -1,0 +1,170 @@
+# Pre-outcome research plan
+
+**Frozen before outcome inspection:** 2026-08-11 (Europe/London)
+
+This document fixes the main claims, comparisons, splits, and endpoints before evidential metrics
+are opened. Pilot runs may be used to debug code and choose training hyperparameters, but their
+test metrics are non-evidential. Any protocol change is recorded in the amendment table before the
+affected final metrics are inspected.
+
+## Research question and claims
+
+The study tests whether an ordered Lie-group recurrence is the right structural bias for sequences
+whose local transformations vary with time and do not commute. Lie-group scans themselves are
+established machinery: MapFormer and recent geometric-dynamics models also use group-valued or
+semidirect scans. The intended contribution is the narrower connection to causal time-varying
+visual symmetry, its explicit two-endpoint frame-change law, and a controlled error decomposition.
+
+1. **Algebraic claim.** For links `a_1, ..., a_T` in any group, the temporal composition operator
+   `a ⊙ b = b a` is associative. An inclusive parallel prefix scan therefore returns the same
+   ordered prefixes `a_t ... a_1` as serial recurrence, up to floating-point roundoff. Under a
+   time-varying change of frame `q_t`, links transform as
+   `a'_t = q_t a_t q_{t-1}^{-1}` and prefixes telescope as
+   `p'_t = q_t p_t q_0^{-1}`.
+2. **Controlled composition claim.** With oracle local `SE(2)` links, ordered composition should
+   retain numerical-precision trajectory error under unseen orderings, velocities, and lengths.
+   Factorized rotation/translation channels and additive Lie-algebra accumulation should fail when
+   commutator terms are material. A second-order Baker-Campbell-Hausdorff (BCH-2) baseline should
+   reduce, but not eliminate, this error.
+3. **Learned-link claim.** When every aggregator receives the same local links estimated from
+   MNIST frame pairs, ordered composition should accumulate less *additional* error than the
+   factorized and additive alternatives on held-out motion orderings and longer sequences. This
+   claim concerns the aggregator conditional on the encoder; it does not claim the encoder is
+   exactly equivariant.
+4. **Parallelism claim.** The scan has logarithmic dependency depth. The reference Hillis-Steele
+   implementation has `O(T log T)` work and may be slower than serial recurrence at pilot sizes;
+   no wall-clock speedup is claimed without measurement.
+
+## Methods fixed before final runs
+
+All group-valued methods receive identical local transitions.
+
+- **Lie-Scan:** analytic `SE(2)` group elements and an ordered associative prefix scan.
+- **Serial product:** the identical group recurrence evaluated serially; this is a numerical
+  equivalence check, not a competing model.
+- **Factorized flows:** angles and world-frame translations are accumulated independently, making
+  the result invariant to step ordering.
+- **Lie-additive:** transition logarithms are summed and exponentiated, also discarding ordering.
+- **BCH-2:** a serial second-order BCH recurrence that includes the leading commutator.
+- **GRU:** a learned recurrent baseline for synthetic integration, selected on validation loss from
+  hidden sizes `{32, 64, 128}` and learning rates `{3e-4, 1e-3}` with parameter counts reported.
+
+## Synthetic `SE(2)` integration
+
+Each transition is either a pure world-frame rotation or translation. Ground truth follows
+`p_t = a_t p_{t-1}` from identity and is generated independently in float64. The primary ordering
+split uses the six inverse-paired primitives
+`{R(+a), R(-a), Tx(+b), Tx(-b), Ty(+b), Ty(-b)}`. All 720 length-six words contain exactly the
+same multiset and have zero additive displacement. Even permutations form the training/IID
+templates and odd permutations form the order-OOD templates. An automated audit must verify that
+token-position and contiguous n-gram counts through order four match across the split. Longer
+programs concatenate independently selected words. GRU training uses lengths 6 and 12. Training
+rotation magnitudes are centred on 5, 10, or 15 degrees and translation magnitudes are centred on
+0.5, 1.0, or 1.5 simulation units. Every training and validation block receives independent
+continuous multiplicative jitter in `[0.95, 1.05]`; final tests use the exact nominal magnitudes.
+This retains the intended velocity bands while making exact train/validation/test duplicates
+negligibly likely. Exact transition-byte fingerprints audit residual overlap.
+
+Final test families use independently generated sequences:
+
+- held-out even templates at training magnitudes (IID composition);
+- odd templates with exactly matched primitive multisets (order OOD);
+- paired words that differ by one adjacent rotation/translation swap;
+- held-out commutator loops `R T R^{-1} T^{-1}`;
+- velocity interpolation at 7.5/12.5 degrees and 0.75/1.25 translation units;
+- velocity extrapolation at 20/25 degrees and 2.0/2.5 translation units;
+- concatenated-word length extrapolation through length 96; and
+- commuting controls containing rotations only or translations only.
+
+Each family contains 1,000 fixed test sequences for each of seeds 11, 23, and 47. Permutation
+families use horizons 6, 12, 24, 48, and 96; commuting and commutator controls use the compatible,
+horizon-matched subset 12, 24, 48, and 96. The primary
+synthetic endpoint is final-step root-mean-square error over eight fixed body landmarks on the joint
+odd-template plus velocity-extrapolation split at length 24. Translation error, wrapped rotation
+error, path-averaged landmark error, and the other families are secondary endpoints.
+
+Learned baselines are trained on 20,000 sequences and selected on 3,000 validation sequences.
+The fixed candidate grid remains hidden sizes `{32, 64, 128}` and learning rates
+`{3e-4, 1e-3}`, with at most 60 epochs and patience 8. These counts were selected after
+non-evidential runtime calibration, before final test metrics, to keep the raw artifact publishable
+and the accelerator budget comfortably below one day.
+
+## MNIST pose tracking
+
+Official MNIST train and test partitions remain separated by image identity. A small shared CNN is
+trained with supervised labels to estimate one primitive relative transformation from two 64 by 64
+frames. Training pairs contain a single rotation or translation, random digit, and random starting
+pose. Validation images are a fixed held-out subset of the official training partition. Final
+sequence tests use only the official test partition.
+
+The pair loss normalizes circular rotation error by the 12-degree training bound and translation
+error by the 0.08 normalized-coordinate bound, so neither primitive type dominates selection.
+Validation rotation and translation errors are recorded separately. Pair starting translations are
+sampled over `[-0.45, 0.45]^2`, which covers the observed reachable support of the specified
+length-24 programs; test trajectories start in `[-0.10, 0.10]^2`. Local-link error is stratified by
+absolute position and retained foreground to expose any remaining cropping or visibility shift.
+
+The encoder is trained independently for seeds 11, 23, and 47. In-range primitive rotations have
+magnitude 4--12 degrees and translations 0.03--0.08 normalized units; held-out interpolation uses
+6/10 degrees and 0.04/0.07 units, while extrapolation uses 16/24 degrees and 0.10/0.16 units.
+Every aggregation method receives the exact same frozen estimated links. Programs use the same
+even/odd permutation construction and include adjacent-swap, commutator, velocity-only,
+order-only, joint-OOD, and commuting-control conditions at permutation horizons 6, 12, and 24;
+four-step controls use compatible horizons 4, 12, and 24. There are 500 sequences per condition
+and encoder seed. Targets are rendered once from the original digit at the cumulative float64
+pose; the previous rasterized frame is never warped recursively.
+
+The primary MNIST endpoint is final-step landmark RMSE between predicted and target *absolute*
+poses on odd-template, extrapolated-velocity, length-24 programs. The initial pose is supplied to
+all methods, so this is oracle-initialized visual odometry rather than global relocalization.
+Secondary endpoints are path landmark RMSE, translation error, wrapped rotation error, frame MSE,
+and foreground intersection-over-union. Oracle-link evaluations on the identical sequences isolate
+algebraic from perceptual and interpolation error.
+
+## Equivariance and numerical audits
+
+- Compare parallel and serial products for random float64 paths through length 1,024.
+- Test gradients from both implementations against each other.
+- Apply random dynamic gauges `q_0, ..., q_T` and report the maximum residual in
+  `p'_t = q_t p_t q_0^{-1}`.
+- Run an exact discrete control on `C4` semidirect `Z_N^2`, where quarter rotations and modular
+  integer translations act as pixel permutations; report exact integer/group equality separately
+  from continuous-image interpolation residuals.
+- Verify noncommutativity on paired `RT` and `TR` programs and verify that commuting controls do
+  not manufacture an advantage.
+- Separate latent group error from rendered pixel error; rasterization uses bilinear interpolation
+  and zero padding and is not described as exactly equivariant.
+
+## Statistics and reporting
+
+All comparisons are paired on the same sequences and local-link estimates. Report each encoder
+seed, the across-seed mean and standard deviation, and a 95% percentile interval from a hierarchical
+bootstrap that resamples encoder seeds and then sequences. Deterministic oracle-link results receive
+paired sequence bootstrap intervals. Report effect sizes and raw units; p-values are not a primary
+decision criterion. Figures show all conditions, not selected examples. Qualitative examples are
+chosen by fixed sequence index before rendering.
+
+The main learned-link claim is supported only if Lie-Scan improves the primary MNIST endpoint over
+both factorized flows and Lie-additive accumulation for all three encoder seeds. Any exception is
+reported prominently. The method is not called faster unless measured wall time is lower at the
+same device, dtype, batch size, and sequence length.
+
+## Leakage, provenance, and compute
+
+- Dataset indices, random seeds, resolved configs, package versions, Git revision, device, and wall
+  time are stored with every run.
+- Test metrics are not used for early stopping or hyperparameter selection.
+- Final run directories are immutable; reruns use new directories.
+- Accelerator-assigned wall time is appended to `artifacts/compute_ledger.csv` and must remain
+  below 24 hours.
+- Final tables are generated from raw per-sequence records, and an integrity inventory records file
+  sizes and SHA-256 digests.
+
+## Amendments
+
+| Time | Change | Reason | Metrics seen? |
+|---|---|---|---|
+| 2026-08-11 | Initial protocol frozen. | Pre-outcome specification. | No |
+| 2026-08-11 | Replaced simple block/random primary splits with parity-split inverse-paired words; added exact finite-group and commutator controls; narrowed novelty against 2025--2026 Lie-group scan work. | Independent literature and reviewer audits identified stronger overlap and a lower-confound ordering split. | No experimental metrics; unit tests only. |
+| 2026-08-11 | Added 5% continuous train/validation magnitude jitter; reduced synthetic train/validation/test counts to 20,000/3,000/1,000; capped tuning at 60 epochs with patience 8; matched control horizons by actual step count. | A code audit found exact duplicates in the original finite training support; runtime and artifact-size calibration showed the smaller counts remain ample while keeping the public raw table manageable. | Non-evidential synthetic calibration only; no final-seed test metrics. |
+| 2026-08-11 | Balanced the MNIST pair loss by fixed rotation/translation scales; widened pair-position support; named MNIST velocity regimes; changed the primary pose endpoint from relative prefixes to absolute oracle-initialized poses; made control horizons compatible. | A blinded runner audit and a debug seed exposed loss imbalance, device coupling, and position-support confounds before final evaluation. | Two non-final seeds (901/902) were inspected for debugging; no final seeds or final metrics. |

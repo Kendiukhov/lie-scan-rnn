@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Train frozen MNIST link encoders and evaluate shared-link pose aggregators."""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+import pandas as pd
+import torch
+import yaml
+
+from lie_scan.groups import compose, se2_log
+from lie_scan.metrics import landmark_rmse
+from lie_scan.provenance import (
+    ComputeInterval,
+    environment_manifest,
+    write_dataframe,
+    write_json,
+)
+from lie_scan.synthetic import SyntheticBatch, adjacent_rotation_translation_swap
+from lie_scan.synthetic_experiment import resolve_device
+from lie_scan.vision_experiment import (
+    STANDARD_AGGREGATORS,
+    ImagePartition,
+    build_rendered_sequences,
+    estimate_adjacent_links,
+    evaluate_vision_sequences,
+    load_mnist_splits,
+    sample_rendered_sequences,
+    train_pair_transition_encoder,
+)
+
+PERMUTATION_CONDITIONS = (
+    ("iid", "even", "mnist_train"),
+    ("order_ood", "odd", "mnist_train"),
+    ("velocity_interpolation", "even", "mnist_interpolation"),
+    ("joint_interpolation", "odd", "mnist_interpolation"),
+    ("velocity_extrapolation", "even", "mnist_extrapolation"),
+    ("joint_ood", "odd", "mnist_extrapolation"),
+)
+CONTROL_CONDITIONS = (
+    ("commutator", "commutator", "mnist_train"),
+    ("rotation_control", "rotation", "mnist_train"),
+    ("translation_control", "translation", "mnist_train"),
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--config", type=Path, default=Path("configs/pilot.yaml"))
+    parser.add_argument("--data-root", type=Path, default=Path("data/raw"))
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--download", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
+    arguments = parser.parse_args()
+
+    if arguments.output.exists():
+        raise FileExistsError(f"refusing to overwrite existing run: {arguments.output}")
+    repository = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load(arguments.config.read_text(encoding="utf-8"))
+    vision = config["mnist"]
+    device = str(resolve_device(arguments.device or config["device"]))
+    seeds = [config["seeds"][0]] if arguments.smoke else config["seeds"]
+    test_sequences = 16 if arguments.smoke else vision["test_sequences"]
+    train_pairs = 256 if arguments.smoke else vision["train_pairs"]
+    validation_pairs = 64 if arguments.smoke else vision["validation_pairs"]
+    max_epochs = 2 if arguments.smoke else vision["max_epochs"]
+    patience = 2 if arguments.smoke else vision["patience"]
+    permutation_lengths = [6] if arguments.smoke else vision["sequence_lengths"]
+    control_lengths = [4] if arguments.smoke else vision["control_sequence_lengths"]
+
+    manifest = environment_manifest(repository=repository, config_path=arguments.config)
+    splits = load_mnist_splits(arguments.data_root, download=arguments.download)
+    arguments.output.mkdir(parents=True)
+    checkpoint_root = repository / "artifacts" / "checkpoints" / arguments.output.name
+    checkpoint_root.mkdir(parents=True, exist_ok=True)
+    ledger = repository / "artifacts" / "compute_ledger.csv"
+    histories: list[pd.DataFrame] = []
+    record_frames: list[pd.DataFrame] = []
+    adjacent_frames: list[pd.DataFrame] = []
+
+    for seed in seeds:
+        with ComputeInterval(
+            ledger,
+            "mnist_encoder_smoke" if arguments.smoke else "mnist_encoder_final",
+            str(device),
+            seed=seed,
+        ):
+            fitted = train_pair_transition_encoder(
+                splits.train.images,
+                splits.validation.images,
+                seed=seed,
+                canvas_size=vision["canvas_size"],
+                train_pairs_per_epoch=train_pairs,
+                validation_pairs=validation_pairs,
+                batch_size=vision["batch_size"],
+                max_epochs=max_epochs,
+                patience=patience,
+                learning_rate=vision["learning_rate"],
+                rotation_range=tuple(
+                    math.radians(value) for value in vision["train_rotation_degrees"]
+                ),
+                translation_range=tuple(vision["train_translation"]),
+                initial_translation_range=tuple(vision["encoder_initial_translation"]),
+                rotation_scale=math.radians(vision["rotation_loss_scale_degrees"]),
+                translation_scale=vision["translation_loss_scale"],
+                device=device,
+            )
+        history = fitted.history.copy()
+        history.insert(0, "seed", seed)
+        histories.append(history)
+        torch.save(fitted.encoder.state_dict(), checkpoint_root / f"seed-{seed}_encoder.pt")
+
+        schedules = [
+            (name, condition, regime, length)
+            for name, condition, regime in PERMUTATION_CONDITIONS
+            for length in permutation_lengths
+        ] + [
+            (name, condition, regime, length)
+            for name, condition, regime in CONTROL_CONDITIONS
+            for length in control_lengths
+        ]
+        with ComputeInterval(
+            ledger,
+            "mnist_evaluation_smoke" if arguments.smoke else "mnist_evaluation_final",
+            str(device),
+            seed=seed,
+        ):
+            for schedule_index, (name, condition, regime, length) in enumerate(schedules):
+                block_size = 6 if condition in {"even", "odd"} else 4
+                sample_seed = seed * 1_000_003 + schedule_index * 10_007 + length
+                sequences = sample_rendered_sequences(
+                    splits.test.images,
+                    splits.test.labels,
+                    condition=condition,
+                    batch_size=test_sequences,
+                    num_blocks=length // block_size,
+                    velocity_regime=regime,
+                    seed=sample_seed,
+                    canvas_size=vision["canvas_size"],
+                    initial_translation_range=tuple(vision["sequence_initial_translation"]),
+                    base_indices=splits.test.base_indices,
+                )
+                records = evaluate_vision_sequences(
+                    sequences,
+                    encoder=fitted.encoder,
+                    batch_size=vision["batch_size"],
+                    device=device,
+                    include_oracle=True,
+                )
+                records.insert(3, "evaluation_condition", name)
+                records.insert(4, "sample_seed", sample_seed)
+                record_frames.append(records)
+            adjacent_frames.append(
+                evaluate_adjacent_swaps(
+                    fitted.encoder,
+                    splits.test,
+                    seed=seed,
+                    sequence_lengths=permutation_lengths,
+                    sequences_per_condition=test_sequences,
+                    canvas_size=vision["canvas_size"],
+                    initial_translation_range=tuple(vision["sequence_initial_translation"]),
+                    batch_size=vision["batch_size"],
+                    device=device,
+                )
+            )
+
+    all_records = pd.concat(record_frames, ignore_index=True)
+    all_histories = pd.concat(histories, ignore_index=True)
+    all_adjacent = pd.concat(adjacent_frames, ignore_index=True)
+    write_dataframe(arguments.output / "per_sequence.csv.gz", all_records)
+    write_dataframe(arguments.output / "adjacent_swap.csv.gz", all_adjacent)
+    write_dataframe(arguments.output / "encoder_history.csv", all_histories)
+    write_json(arguments.output / "environment.json", manifest)
+
+    primary = all_records.loc[
+        (all_records["evaluation_condition"] == "joint_ood")
+        & (all_records["sequence_length"] == 24)
+        & (all_records["link_tier"] == "learned_link")
+    ]
+    if not primary.empty:
+        print(
+            primary.groupby(["seed", "method"])["final_landmark_rmse"]
+            .mean()
+            .unstack("method")
+            .to_string()
+        )
+
+
+def evaluate_adjacent_swaps(
+    encoder: torch.nn.Module,
+    test_partition: ImagePartition,
+    *,
+    seed: int,
+    sequence_lengths: list[int] | tuple[int, ...],
+    sequences_per_condition: int,
+    canvas_size: int,
+    initial_translation_range: tuple[float, float],
+    batch_size: int,
+    device: str,
+) -> pd.DataFrame:
+    """Measure recovery of the endpoint contrast induced by local order swaps."""
+
+    frames: list[pd.DataFrame] = []
+    for length in sequence_lengths:
+        if length % 6:
+            continue
+        for regime_index, regime in enumerate(("mnist_train", "mnist_extrapolation")):
+            sample_seed = seed * 2_000_003 + length * 20_011 + regime_index
+            original = sample_rendered_sequences(
+                test_partition.images,
+                test_partition.labels,
+                condition="even",
+                batch_size=sequences_per_condition,
+                num_blocks=length // 6,
+                velocity_regime=regime,
+                seed=sample_seed,
+                canvas_size=canvas_size,
+                initial_translation_range=initial_translation_range,
+                base_indices=test_partition.base_indices,
+            )
+            original_program = SyntheticBatch(
+                token_ids=original.token_ids.cpu(),
+                twists=se2_log(original.links.cpu()),
+                links=original.links.cpu(),
+                targets=original.target_prefixes.cpu(),
+                rotation_degrees=original.rotation_degrees.cpu(),
+                translation_magnitudes=original.translation_magnitudes.cpu(),
+            )
+            swapped_program, _ = adjacent_rotation_translation_swap(
+                original_program,
+                seed=sample_seed + 1,
+            )
+            swapped = build_rendered_sequences(
+                original.source_images.cpu(),
+                original.digit_labels,
+                swapped_program,
+                seed=sample_seed,
+                canvas_size=canvas_size,
+                initial_translation_range=initial_translation_range,
+                base_indices=original.base_indices,
+                condition="adjacent_swap",
+                velocity_regime=regime,
+                initial_pose_seed=sample_seed + 2,
+            )
+            torch.testing.assert_close(swapped.initial_poses, original.initial_poses)
+
+            original_estimates = estimate_adjacent_links(
+                encoder,
+                original.frames,
+                batch_size=batch_size,
+                device=device,
+            )
+            swapped_estimates = estimate_adjacent_links(
+                encoder,
+                swapped.frames,
+                batch_size=batch_size,
+                device=device,
+            )
+            tiers = (
+                ("oracle_link", original.links, swapped.links),
+                ("learned_link", original_estimates, swapped_estimates),
+            )
+            for link_tier, original_links, swapped_links in tiers:
+                with torch.inference_mode():
+                    for method, operation in STANDARD_AGGREGATORS.items():
+                        original_prefixes = operation(original_links)
+                        swapped_prefixes = operation(swapped_links)
+                        initial_poses = original.initial_poses.to(
+                            device=original_prefixes.device,
+                            dtype=original_prefixes.dtype,
+                        )
+                        original_absolute = compose(
+                            original_prefixes,
+                            initial_poses[:, None],
+                        )
+                        swapped_absolute = compose(
+                            swapped_prefixes,
+                            initial_poses[:, None],
+                        )
+                        target_original = original.absolute_target_poses.to(
+                            device=original_prefixes.device,
+                            dtype=original_prefixes.dtype,
+                        )
+                        target_swapped = swapped.absolute_target_poses.to(
+                            device=original_prefixes.device,
+                            dtype=original_prefixes.dtype,
+                        )
+                        target_gap = landmark_rmse(
+                            target_original[:, -1],
+                            target_swapped[:, -1],
+                        )
+                        predicted_gap = landmark_rmse(
+                            original_absolute[:, -1],
+                            swapped_absolute[:, -1],
+                        )
+                        frames.append(
+                            pd.DataFrame(
+                                {
+                                    "seed": seed,
+                                    "sample_seed": sample_seed,
+                                    "sequence_id": range(sequences_per_condition),
+                                    "sequence_length": length,
+                                    "velocity_regime": regime,
+                                    "link_tier": link_tier,
+                                    "method": method,
+                                    "device": str(original_prefixes.device),
+                                    "pose_dtype": str(original_prefixes.dtype).removeprefix(
+                                        "torch."
+                                    ),
+                                    "target_pair_gap": target_gap.cpu().numpy(),
+                                    "predicted_pair_gap": predicted_gap.cpu().numpy(),
+                                    "pair_gap_abs_error": (predicted_gap - target_gap)
+                                    .abs()
+                                    .cpu()
+                                    .numpy(),
+                                    "original_final_landmark_rmse": landmark_rmse(
+                                        original_absolute[:, -1],
+                                        target_original[:, -1],
+                                    )
+                                    .cpu()
+                                    .numpy(),
+                                    "swapped_final_landmark_rmse": landmark_rmse(
+                                        swapped_absolute[:, -1],
+                                        target_swapped[:, -1],
+                                    )
+                                    .cpu()
+                                    .numpy(),
+                                }
+                            )
+                        )
+    return pd.concat(frames, ignore_index=True)
+
+
+if __name__ == "__main__":
+    main()

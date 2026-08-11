@@ -1,0 +1,13 @@
+{
+  "batch_size": 8,
+  "dynamic_gauge_max_abs_float64": 2.0961010704922955e-13,
+  "finite_dynamic_gauge_exact": true,
+  "finite_scan_loop_exact": true,
+  "length": 1024,
+  "scan_loop_final_translation_float32": 3.0071001674514264e-05,
+  "scan_loop_final_translation_float64": 4.5669992702039654e-14,
+  "scan_loop_gradient_max_abs_float64": 1.9984014443252818e-15,
+  "scan_loop_max_abs_float32": 3.62396240234375e-05,
+  "scan_loop_max_abs_float64": 7.105427357601002e-14,
+  "seed": 11
+}

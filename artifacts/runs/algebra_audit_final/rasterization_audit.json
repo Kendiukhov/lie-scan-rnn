@@ -1,0 +1,9 @@
+{
+  "batch_size": 128,
+  "image_size": 64,
+  "relative_residual_max": 0.41522926092147827,
+  "relative_residual_mean": 0.3055305480957031,
+  "relative_residual_median": 0.3072602152824402,
+  "relative_residual_p95": 0.3696039915084839,
+  "seed": 11
+}
