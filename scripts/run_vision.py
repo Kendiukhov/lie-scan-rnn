@@ -42,7 +42,7 @@ from lie_scan.vision_experiment import (
 )
 
 PERMUTATION_CONDITIONS = (
-    ("iid", "even", "mnist_train"),
+    ("in_support", "even", "mnist_train"),
     ("order_ood", "odd", "mnist_train"),
     ("velocity_interpolation", "even", "mnist_interpolation"),
     ("joint_interpolation", "odd", "mnist_interpolation"),

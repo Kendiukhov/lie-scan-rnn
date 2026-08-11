@@ -55,7 +55,7 @@ Each transition is either a pure world-frame rotation or translation. Ground tru
 `p_t = a_t p_{t-1}` from identity and is generated independently in float64. The primary ordering
 split uses the six inverse-paired primitives
 `{R(+a), R(-a), Tx(+b), Tx(-b), Ty(+b), Ty(-b)}`. All 720 length-six words contain exactly the
-same multiset and have zero additive displacement. Even permutations form the training/IID
+same multiset and have zero additive displacement. Even permutations form the training/in-support
 templates and odd permutations form the order-OOD templates. An automated audit must verify that
 token-position and contiguous n-gram counts through order four match across the split. Longer
 programs concatenate independently selected words. GRU training uses lengths 6 and 12. Training
@@ -67,7 +67,7 @@ negligibly likely. Exact transition-byte fingerprints audit residual overlap.
 
 Final test families use independently generated sequences:
 
-- held-out even templates at training magnitudes (IID composition);
+- held-out even templates at exact nominal training magnitudes (in-support composition);
 - odd templates with exactly matched primitive multisets (order OOD);
 - paired words that differ by one adjacent rotation/translation swap;
 - held-out commutator loops `R T R^{-1} T^{-1}`;
@@ -207,3 +207,4 @@ same device, dtype, batch size, and sequence length.
 | 2026-08-11 | Corrected the prose describing image-rendering precision: cumulative poses are computed in float64 and cast to the float32 image dtype at the renderer. | The earlier wording incorrectly implied that the rasterizer itself consumed float64 poses; the sampling procedure and endpoints are unchanged. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
 | 2026-08-11 | Bound every run to its recorded Git revision and resolved configuration rather than requiring equality with a later working-tree YAML.  The active synthetic run remains bound to revision `e219a83`; the only subsequent YAML change adds the MNIST-only covariance block, while all shared and `synthetic` fields are byte-identical. | A whole-file comparison against a later, domain-specific amendment would incorrectly invalidate an unaffected in-flight experiment.  Validation must reconstruct the recorded revision and separately reject any later change to fields consumed by that run. | No synthetic result file had been written or inspected; the run directory contained only its resolved configuration. |
 | 2026-08-11 | Stored fitted checkpoints inside each immutable run directory so the last-written completion inventory hashes model weights as well as tables and manifests. | The prior external checkpoint path was reproducible but fell outside the run's integrity boundary.  For the already active synthetic process, the legacy path was redirected into its still-empty run-local checkpoint directory before any checkpoint or result file was written. | No synthetic result file or fitted checkpoint had been written or inspected. |
+| 2026-08-11 | Renamed the nominal MNIST evaluation condition from `iid` to `in_support` and applied the same terminology to the synthetic protocol prose. | Exact nominal sequence grids are within the training support but are not independent draws from the continuous pair-training or jittered synthetic distributions. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
