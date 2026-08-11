@@ -166,8 +166,9 @@ branch stopped at encoder calibration.}
 \paragraph{Flow and dynamics equivariance.}
 FERNN constructs flow-indexed hidden states for constant velocities and evaluates translations and
 planar rotations as separate experimental families \cite{keller2025fernn}.  Its Appendix E.5 also
-tests a random mid-sequence velocity switch on Moving KTH, and separately mixes velocity-index
-channels on bouncing Translating MNIST.  Those empirical extensions go beyond one constant velocity, but the exact construction
+tests a random mid-sequence velocity switch on Moving KTH \cite{schuldt2004kth}, and separately
+mixes velocity-index channels on bouncing Translating MNIST.  Those empirical extensions go beyond
+one constant velocity, but the exact construction
 does not provide an arbitrary per-step noncommuting link or two-endpoint frame-change guarantee.
 The paper also notes a Baker--Campbell--Hausdorff (BCH) route for nonabelian generator-index
 convolution.  Equivariant observers and deep dynamics
@@ -673,7 +674,7 @@ checkpoint is restored.
 The gate evaluates 2,048 fresh diagnostic transform/pair draws for each primitive.  Their source
 digits come from the same fixed 10,000-image development split used for early stopping, so
 ``diagnostic'' does not mean a second independent image split; the transforms and pair samples are
-separate from the optimization batches.  ``Main normalized MSE'' is
+separate from the optimization batches.  ``Main normalized mean-squared error (MSE)'' is
 the error in the coordinate that should move---angle for a rotation and translation for a
 translation---scaled by the same fixed loss scale as training.  ``Cross-talk'' is error in the
 coordinate that should remain zero.  Central examples have initial translation radius at most
