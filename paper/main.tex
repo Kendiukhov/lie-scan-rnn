@@ -625,9 +625,9 @@ epochs, and patience 6; the minimum-validation-loss checkpoint is restored.
 
 Programs reuse the parity construction and include order-only, velocity-only, joint-OOD,
 adjacent-swap, commutator, and commuting-control conditions at compatible horizons through 24.
-Each condition contains 500 sequences per encoder seed.  Every target frame is rendered once from
-the original padded digit at the cumulative float64 pose; the preceding rasterized frame is never
-warped recursively.  Every aggregator receives the same frozen encoder outputs on a given
+Each condition contains 500 sequences per encoder seed.  Cumulative target poses are computed in
+float64, then cast to the float32 image dtype for direct rendering from the original padded digit;
+the preceding rasterized frame is never warped recursively.  Every aggregator receives the same frozen encoder outputs on a given
 sequence.  The initial pose is supplied to all methods, so the task is oracle-initialized visual
 odometry, not global relocalization.  The visual comparison changes only the analytic aggregator:
 ordered scan, serial product, factorized flows, Lie-additive, or BCH-2.  The generic GRU, learned
