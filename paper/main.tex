@@ -51,15 +51,16 @@ rigid motions whose order matters: rotating and then translating is not the same
 and then rotating.  We formulate recurrent tracking with time-indexed links in the planar rigid
 motion group $\SE(2)$.  The links compose with an associative, noncommutative temporal operator,
 so an ordered parallel prefix scan returns every pose with logarithmic dependency depth.  We prove
-a two-endpoint transformation law under independently changing coordinate frames and extend the
-scan to an affine recurrent state by a semidirect-product composition rule.  These guarantees are
+a two-endpoint transformation law under independently changing coordinate frames.  As an
+unevaluated formal extension, we also derive an affine-composition monoid for scan-parallel
+recurrent states.  These guarantees are
 conditional on supplied or covariantly estimated links; they do not make image interpolation or a
 learned motion encoder exactly equivariant.  An exact finite-group control and floating-point
 audits separate algebra from numerical error: at length 1,024, the largest float64 difference
 between serial and Hillis--Steele products is $7.11\times10^{-14}$, and the largest dynamic-frame
 residual is $2.10\times10^{-13}$.  Bilinear raster composition, by contrast, has mean relative
 residual $0.306$, demonstrating why pixel-space and latent-group claims must be separated.
-\pending{Insert the preregistered synthetic and MNIST learned-link findings after all final runs.}
+\pending{Insert the prespecified synthetic and MNIST learned-link findings after all final runs.}
 Our intended empirical conclusion is deliberately conditional: exact ordered composition removes
 aggregation error, while end-to-end performance remains limited by link estimation, visibility,
 and resampling.
@@ -96,13 +97,14 @@ and the correct \emph{two-endpoint} law for time-varying frames.
 
 The paper tests three claims, stated so that each can fail independently.
 \begin{enumerate}[leftmargin=*,itemsep=2pt]
-    \item \textbf{Algebra.} Ordered group composition and its affine-state extension are
-    associative, gauge covariant, and parallel scannable.  ``Gauge'' here means a freely chosen
-    coordinate frame at each time, not a physical gauge field.
+    \item \textbf{Algebra.} Ordered group composition is associative, gauge covariant, and parallel
+    scannable.  A formal affine-state extension has the same properties but is not evaluated
+    empirically.  ``Gauge'' here means a freely chosen coordinate frame at each time, not a
+    physical gauge field.
     \item \textbf{Controlled composition.} Given exact local $\SE(2)$ links, ordered composition
     should retain only floating-point error on unseen orders, velocities, and lengths.  Additive
-    and factorized approximations should fail precisely when rotation--translation commutators are
-    material.
+    and factorized approximations should incur larger errors when rotation--translation
+    commutators are material, although error size also depends on step magnitudes and path length.
     \item \textbf{Learned links.} Given the \emph{same} local links estimated from adjacent MNIST
     frames, ordered composition should add less trajectory error than factorized or Lie-additive
     aggregation on held-out orders and velocities.  This claim does not assert that the encoder is
@@ -110,9 +112,10 @@ The paper tests three claims, stated so that each can fail independently.
 \end{enumerate}
 
 We designed the evaluation to expose common shortcuts.  The primary synthetic split partitions all
-$6!$ permutations of six inverse-paired motion primitives by permutation parity.  Both sides have
-identical primitive multisets, token counts at every position, and aggregate contiguous $n$-gram
-counts through $n=4$.  An exact $C_4\ltimes\mathbb Z_N^2$ image-permutation control distinguishes
+$6!$ permutations of six inverse-paired motion primitives by permutation parity.  The two complete
+template sets have identical primitive multisets, token counts at every position, and aggregate
+contiguous $n$-gram counts through the frozen local cutoff $n=4$.  An exact
+$C_4\ltimes\mathbb Z_N^2$ image-permutation control distinguishes
 algebraic equality from bilinear resampling error.  Oracle-link and learned-link tiers distinguish
 composition from perception.  Finally, all comparisons are paired on the same sequences and link
 estimates.
@@ -121,9 +124,10 @@ estimates.
 Group-valued scans already appear in MapFormer and recent geometric-dynamics models
 \cite{rambaud2025mapformer,lee2026liekoopman,park2026eulerpoincare,kim2025paps}.  We therefore do
 not claim the first Lie-group scan, the first noncommutative scan, or a general replacement for
-FERNN.  The contribution is the causal visual formulation, its dynamic-frame covariance law, the
-affine recurrent construction, and an error decomposition that makes clear what exact composition
-does---and does not---guarantee.
+FERNN.  The main contribution is the causal visual formulation, its dynamic-frame covariance law,
+and an error decomposition that makes clear what exact composition does---and does not---guarantee.
+The affine construction is a formal extension, included to delimit the class of recurrent updates
+that the same scan can represent; it is not part of the empirical claims.
 
 Figure~\ref{fig:overview} shows the two experimental tiers.  The oracle tier supplies the true link
 $a_t$; the learned tier replaces it with $\hat a_t$ from one shared adjacent-frame encoder.  The
@@ -137,8 +141,8 @@ Adjacent observations $(x_{t-1},x_t)$
 $\longrightarrow$ shared link encoder
 $\longrightarrow \hat a_t\in\SE(2)$\\[5pt]
 $\hat a_{1:T}$
-$\longrightarrow$ ordered group or affine prefix scan
-$\longrightarrow$ poses $\hat p_{1:T}$ and transported states $h_{1:T}$\\[5pt]
+$\longrightarrow$ ordered group prefix scan
+$\longrightarrow$ poses $\hat p_{1:T}$\\[5pt]
 Oracle tier: bypass the encoder and set $\hat a_t=a_t$.\qquad
 Learned tier: freeze one encoder and share its $\hat a_t$ across every aggregator.
 \end{minipage}}
@@ -153,9 +157,12 @@ action instead of treating them as one opaque end-to-end error.}
 
 \paragraph{Flow and dynamics equivariance.}
 FERNN constructs flow-indexed hidden states for constant velocities and evaluates translations and
-planar rotations as separate experimental families \cite{keller2025fernn}.  Its paper notes a
-Baker--Campbell--Hausdorff (BCH) route for nonabelian generator-index convolution, but this is not
-the arbitrary time-varying link model studied here.  Equivariant observers and deep dynamics
+planar rotations as separate experimental families \cite{keller2025fernn}.  Its Appendix E.5 also
+tests a random mid-sequence velocity switch and mixing across velocity-index channels on bouncing
+MNIST.  Those empirical extensions go beyond one constant velocity, but the exact construction
+does not provide an arbitrary per-step noncommuting link or two-endpoint frame-change guarantee.
+The paper also notes a Baker--Campbell--Hausdorff (BCH) route for nonabelian generator-index
+convolution.  Equivariant observers and deep dynamics
 models likewise use symmetry to constrain state evolution
 \cite{mahony2022observer,wang2021symmetrydynamics,azari2022equivariant,nguyen2023equivariant}.
 Our setting differs in treating the frame itself as time dependent and making the transition link
@@ -179,11 +186,41 @@ Our notation follows standard Lie-group treatments in geometry, robotics, and es
 noncommutative structure when approximating continuous-time dynamics
 \cite{blanes2009magnus,iserles2000liegroup,crouch1993numerical,munthekaas1998rungekutta}.
 MapFormer uses input-dependent Lie-algebra increments for path integration
-\cite{rambaud2025mapformer}; Lie-algebraic Koopman acceleration, Euler--Poincar\'e neural dynamics,
+and explicitly evaluates a noncommutative model that switches learned rotation axes
+\cite{rambaud2025mapformer}.  Its action-dependent group matrices already admit a parallel scan.
+Lie-algebraic Koopman acceleration, Euler--Poincar\'e neural dynamics,
 and Poisson-algebraic scans also exploit group or semidirect composition
 \cite{lee2026liekoopman,park2026eulerpoincare,kim2025paps}.  Those papers make any broad
 ``first group scan'' claim untenable.  Our narrower focus is visual recurrent tracking and a
 controlled comparison of exact aggregation, learned links, and raster actions.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Closest work, compared by its primary formulation and evaluation focus.  ``Not the
+focus'' does not assert that a method cannot be extended to that setting.}
+\label{tab:closest-work}
+\begin{tabular}{p{0.17\linewidth}p{0.24\linewidth}p{0.23\linewidth}p{0.27\linewidth}}
+\toprule
+Work & Transition object & Temporal variation & Primary distinction from this paper \\
+\midrule
+FERNN \cite{keller2025fernn} & Flow-indexed hidden-state bank & Exact theory for a constant flow;
+empirical velocity switch and channel mixing & No arbitrary per-step noncommuting or two-endpoint
+guarantee. \\
+MapFormer \cite{rambaud2025mapformer} & Action-dependent Lie-group matrices & Parallel ordered
+scan, including a noncommuting axis-switch test & No causal adjacent-image $\SE(2)$ link interface,
+two-endpoint law, or perception/aggregation/raster decomposition. \\
+Lie-Koopman \cite{lee2026liekoopman} & Lie-algebraic propagators & Parallel learned dynamics &
+Scientific-dynamics acceleration, rather than adjacent-frame visual transport, is the focus. \\
+Euler--Poincar\'e / PAPS \cite{park2026eulerpoincare,kim2025paps} & Geometric or
+Poisson-algebraic state updates & Structured learned dynamics & Dynamic-frame visual links and a
+shared-link aggregator audit are not the focus. \\
+\method (this paper) & Supplied or shared estimated adjacent-frame $\SE(2)$ links & Arbitrary
+ordered link sequence & Two-endpoint frame law and oracle/learned/raster error separation. \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \paragraph{Parallel recurrence and compositional generalization.}
 Associative scans underlie parallel linear recurrence \cite{martin2018parallelizing} and modern
@@ -191,8 +228,8 @@ structured state-space models
 \cite{gu2020hippo,gu2022s4,smith2023s5,orvieto2023lru,gu2024mamba}.  General nonlinear recurrent
 networks such as long short-term memory networks (LSTMs) and gated recurrent units (GRUs)
 \cite{hochreiter1997lstm,cho2014gru} do not automatically form a
-finite-dimensional associative family.  We use an affine restriction when scan-parallel hidden
-states are required.  Our parity split is motivated by evidence that standard neural networks can
+finite-dimensional associative family.  We derive an affine restriction for cases in which
+scan-parallel hidden states are required.  Our parity split is motivated by evidence that standard neural networks can
 fit familiar combinations without systematic generalization to new ones
 \cite{lake2018systematicity,keysers2020cfq,gordon2020permutation,hupkes2020compositionality}; learned
 group operations can also display structured internal algorithms \cite{chughtai2023groupoperations}.
@@ -326,7 +363,7 @@ transformation law by construction.  An image-pair encoder need not: textureless
 digits, cropping, and interpolation can make the relative motion ambiguous or biased.  We report
 oracle- and learned-link results separately rather than transferring the theorem to the encoder.
 
-\subsection{An affine recurrent state that scans}
+\subsection{Formal extension: an affine recurrent state}
 
 Equation~\eqref{eq:transported-recurrence} is not scan parallel for an arbitrary nonlinear $\Phi$.
 A finite-dimensional associative family is obtained with the affine update
@@ -336,12 +373,11 @@ A finite-dimensional associative family is obtained with the affine update
 \end{equation}
 where $\alpha_t$ is an invariant scalar gate and $b_t$ is an equivariant input injection.  A step
 $m=(\alpha,a,b)$ represents the affine map
-$F_m(h)=\alpha\rho_H(a)h+b$.
-The construction is called a \emph{semidirect product} because a later linear component transforms
-an earlier bias before the two biases are added; Eq.~\eqref{eq:affine-compose} below is the complete
-operation used in this paper.
+$F_m(h)=\alpha\rho_H(a)h+b$.  These triples form an \emph{affine-composition monoid}: composition is
+closed and associative and has identity $(1,e,0)$.  We do not call it a group because the scalar
+gate may be zero, in which case the affine map is not invertible.
 
-\begin{theorem}[Affine semidirect scan]
+\begin{theorem}[Affine-composition scan]
 \label{thm:affine}
 For chronological steps $m_1=(\alpha_1,a_1,b_1)$ and
 $m_2=(\alpha_2,a_2,b_2)$, define
@@ -355,7 +391,9 @@ a_2a_1,
 \label{eq:affine-compose}
 \end{equation}
 Then $F_{m_2\circ m_1}=F_{m_2}\circ F_{m_1}$, the operator $\circ$ is associative, and an
-inclusive prefix scan of $m_1,\ldots,m_T$ returns every state in Eq.~\eqref{eq:affine-update}.
+inclusive prefix scan of $m_1,\ldots,m_T$ returns the prefix affine maps
+$M_t=m_t\circ\cdots\circ m_1$.  Applying each map to the initial state returns the recurrence
+states: $h_t=F_{M_t}(h_0)$.
 If $\alpha'_t=\alpha_t$, $b'_t=\rho_H(q_t)b_t$, and links obey Eq.~\eqref{eq:gauge-law}, then the
 recurrence is dynamically frame covariant.
 \end{theorem}
@@ -373,7 +411,8 @@ which is exactly $F_{m_2\circ m_1}(h)$.  Associativity follows from associativit
 composition; explicitly, both parenthesizations have linear part
 $\alpha_3\alpha_2\alpha_1\rho_H(a_3a_2a_1)$ and bias
 $\alpha_3\alpha_2\rho_H(a_3a_2)b_1+\alpha_3\rho_H(a_3)b_2+b_3$.
-The prefix statement follows by induction on the number of steps.  For covariance,
+The prefix-map statement follows by induction on the number of steps; applying the composed map to
+$h_0$ gives the sequential affine recurrence.  For covariance,
 \begin{align*}
 h'_t
 &=\alpha_t\rho_H(q_ta_tq_{t-1}^{-1})\rho_H(q_{t-1})h_{t-1}
@@ -385,7 +424,9 @@ h'_t
 
 Nonlinear pointwise maps can be applied between stacked affine scan layers, as in parallel linear
 recurrence \cite{martin2018parallelizing}.  We do not claim that an arbitrary nonlinear RNN can be
-collapsed into Eq.~\eqref{eq:affine-compose}.
+collapsed into Eq.~\eqref{eq:affine-compose}.  This extension is implemented and covered by
+algebraic tests, but none of the reported synthetic, MNIST, or timing experiments evaluates an
+affine hidden-state model.
 
 \subsection{Parallel evaluation}
 
@@ -407,7 +448,7 @@ $z[t]\leftarrow \bar z[t]\circ\bar z[t-d]$; set $d\leftarrow2d$.\\
 \textbf{Return:} $z[t]=m_t\circ\cdots\circ m_1$ for all $t$.
 \end{minipage}}
 \caption{Inclusive ordered Hillis--Steele scan.  With pose-only steps, $m_t=a_t$ and $\circ$ is
-group multiplication in the order $a_ta_{t-1}$.  With affine steps, $\circ$ is
+group multiplication in the order $a_ta_{t-1}$.  In the formal affine extension, $\circ$ is
 Eq.~\eqref{eq:affine-compose}.}
 \label{alg:scan}
 \end{figure}
@@ -424,8 +465,9 @@ All nonlearned aggregators receive identical local links.
     \item[Lie-additive.] Set $\tilde p_t=\Exp(\sum_{i\le t}\Log a_i)$.  This is also permutation
     invariant and discards every commutator.
     \item[BCH-2.] With $z_0=0$ and $\xi_t=\Log a_t$, update
-    $z_t=\xi_t+z_{t-1}+\tfrac12[\xi_t,z_{t-1}]$ and return $\Exp z_t$.  This retains the leading
-    commutator but omits higher-order terms.
+    $z_t=\xi_t+z_{t-1}+\tfrac12[\xi_t,z_{t-1}]$ and return $\Exp z_t$.  Each binary update truncates
+    BCH locally after the first commutator.  Recursive use remains approximate and can propagate
+    higher-order contributions with truncated coefficients.
     \item[GRU.] A generic recurrent model consumes the three-dimensional link logarithm and predicts
     every cumulative pose.  Hidden size and learning rate are selected on validation data.
     \item[Independent-flow GRU.] Separate recurrent states process angular and translational link
@@ -444,8 +486,10 @@ T_vR_\theta=(R_\theta,v),
 \label{eq:rt-tr}
 \end{equation}
 so the translation endpoints differ by $\norm{R_\theta v-v}$.  At $\theta=90^\circ$ and
-$\norm v=1$, the gap is $\sqrt2$.  The commutator word $RTR^{-1}T^{-1}$ has zero additive twist
-sum but a nonidentity endpoint.  This proves separation from additive and factorized methods only;
+$\norm v=1$, the gap is $\sqrt2$.  Under the left-multiplying recurrence in
+Eq.~\eqref{eq:pose-recurrence}, the chronological tokens
+$(R,T,R^{-1},T^{-1})$ produce the endpoint product $T^{-1}R^{-1}TR$.  The token logarithms have
+zero additive sum, whereas this product is generally nonidentity.  This proves separation from additive and factorized methods only;
 a channel-mixing GRU can learn order and must be evaluated empirically.
 
 \subsection{What is exact?}
@@ -468,8 +512,8 @@ learned image-pair link encoder \\
 Serial/tree equality in exact arithmetic & Bitwise equality between floating-point reduction trees \\
 Two-endpoint telescoping law for covariant links & Exact bilinear rotation, translation, cropping,
 or zero padding \\
-Exact integration of supplied piecewise-constant increments & Exact integration of velocity that
-varies continuously within a sampling interval \\
+Exact discrete composition of supplied group links & Exact continuous-time integration within a
+sampling interval, unless each supplied link is itself the exact interval flow \\
 Logarithmic scan dependency depth & A speedup on every device, compiler, or sequence length \\
 \bottomrule
 \end{tabular}
@@ -482,10 +526,12 @@ inside an unnamed ``geodesic error.''
 \section{Experimental protocol}
 \label{sec:experiments}
 
-The main claims, splits, endpoints, and decision rule were frozen before final-test inspection.
-Debug runs could select implementation details and training budgets, but their seeds are excluded
-from inference.  Protocol amendments record the reason and whether any affected outcome had been
-seen.  All final runs use seeds 11, 23, and 47.
+The main claims, splits, endpoints, and decision rule were frozen before inspection of final-seed
+outcome tables.  Debug runs could select implementation details and training budgets, but their
+seeds are excluded from the reported three-seed summaries.  This does not make every underlying
+dataset pristine: transformed official-test MNIST examples were viewed during debugging, as
+disclosed below.  Protocol amendments record the reason and what had been seen.  All final runs use
+seeds 11, 23, and 47.
 
 \subsection{Synthetic pose integration}
 
@@ -500,12 +546,14 @@ The six primitive tokens are
 \label{eq:primitives}
 \end{equation}
 Every length-six template contains each token once, so all 720 templates have the same multiset and
-zero additive displacement.  Even permutations form the training and in-distribution template set;
+zero additive displacement.  Even permutations form the training and in-support template set;
 odd permutations form order out-of-distribution (OOD) data.  There are 360 templates on each side
-and no overlap.  Longer
-sequences concatenate independently chosen templates.  The split audit checks identical token
-counts at every position and identical aggregate contiguous $n$-gram counts---counts of adjacent
-subsequences of $n$ tokens---for $n=1,2,3,4$.
+and no overlap.  These statements concern the two \emph{complete} enumerated template sets.
+Finite training, validation, and test records sample templates with replacement, so their empirical
+counts are only approximately balanced.  Longer sequences concatenate independently chosen
+templates.  The complete-set audit checks identical token counts at every position and identical
+aggregate contiguous $n$-gram counts---counts of adjacent subsequences of $n$ tokens---for the
+prespecified local orders $n=1,2,3,4$.
 Section~\ref{app:split} explains why this controls simple local statistics without making the two
 sets statistically identical.
 
@@ -513,37 +561,67 @@ Training magnitudes are $a\in\{5^\circ,10^\circ,15^\circ\}$ and
 $b\in\{0.5,1.0,1.5\}$, with independent multiplicative jitter in $[0.95,1.05]$ per word.
 Interpolation uses $a\in\{7.5^\circ,12.5^\circ\}$ and $b\in\{0.75,1.25\}$; extrapolation uses
 $a\in\{20^\circ,25^\circ\}$ and $b\in\{2.0,2.5\}$.  Learned aggregators train on 20,000 sequences
-of length 6 or 12 and select on 3,000 validation sequences.  The GRU grid is hidden size
-$\{32,64,128\}$ by learning rate $\{3\times10^{-4},10^{-3}\}$, at most 60 epochs, patience 8, and
-batch size 256.  Final families contain 1,000 sequences per seed and include even/IID, odd/order
-OOD, adjacent rotation--translation swaps, commutator loops, velocity interpolation,
+of length 6 or 12 and select on 3,000 fixed validation sequences.  Every learned baseline uses the
+same grid: hidden width $\{32,64,128\}$ by learning rate
+$\{3\times10^{-4},10^{-3}\}$, batch size 256, at most 60 epochs, and patience 8.  AdamW has zero
+weight decay, gradients are clipped to norm 1, and the checkpoint with minimum validation loss is
+restored.  The path-averaged training loss is
+$1-\langle\hat r_t,r_t\rangle+\norm{\hat u_t-u_t}_2^2$, where $r_t=(\cos\theta_t,\sin\theta_t)$.
+No final-test record is used for selection.
+
+The generic baseline is a one-layer GRU over three-dimensional link logarithms followed by a
+four-coordinate pose head.  The independent-flow GRU uses disjoint rotation and translation GRUs
+and heads.  The learned composer is a sequential two-hidden-layer SiLU multilayer perceptron with
+input $(\hat p_{t-1},a_t)$ and widths equal to the selected hidden width.  Rotation outputs are
+renormalized to the unit circle.  These details distinguish the learned synthetic comparisons from
+the parameter-free analytic aggregators.  Final families contain 1,000 sequences per seed and
+include exact-nominal in-support even, odd/order
+OOD, adjacent rotation--translation swaps, commutator-token programs, velocity interpolation,
 velocity extrapolation, joint order-and-velocity OOD, lengths through 96, and rotation-only and
 translation-only commuting controls.
 
 The primary synthetic endpoint is final-step root-mean-square displacement of eight unit-radius
 body-frame landmarks on odd-template, velocity-extrapolation sequences of length 24.  Secondary
 endpoints are wrapped angle error, Euclidean translation error, path-mean landmark error, and the
-remaining conditions.
+remaining conditions.  Rotation and translation components are always reported beside the joint
+landmark endpoint, together with the landmark-radius sensitivity defined below.
 
 \subsection{Rotating and translating MNIST}
 
 MNIST provides a familiar image source with a fixed official train/test split
-\cite{lecun1998mnist}.  Each $28\times28$ digit is centered in a $64\times64$ canvas.  A shared
-convolutional encoder receives adjacent frames and predicts one relative $\SE(2)$ link.  The
-supervised pair loss divides circular rotation error by the $12^\circ$ training bound and
-translation error by the $0.08$ normalized-coordinate bound before combining them.  Training uses
+\cite{lecun1998mnist}.  Each $28\times28$ digit is centered in a $64\times64$ canvas.  Image-grid
+coordinates span $[-1,1]^2$, with $x$ rightward and $y$ upward; under
+\texttt{align\_corners=False}, one pixel is $2/64=0.03125$ normalized units.  Throughout this
+section, ``velocity'' means a per-step rotation or translation magnitude under the convention
+$\Delta t=1$, not an independently measured continuous-time derivative.
+
+A shared convolutional encoder receives the previous frame, following frame, and their signed
+difference as three channels and predicts one relative $\SE(2)$ link.  Its stride-2 convolutional
+widths are 24, 48, and 64, followed by adaptive $4\times4$ pooling and a 64-unit multilayer
+perceptron.  Hyperbolic-tangent outputs bound angle by $\pi$ and each translation coordinate by
+0.25.  The supervised pair loss is the sum of squared wrapped-angle error divided by
+$(12^\circ)^2$ and squared translation error divided by $0.08^2$.  Training uses
 30,000 freshly sampled pairs per epoch from 50,000 official-training images.  Early stopping uses a
 fixed set of 5,000 pairs sampled from a disjoint, held-out partition of 10,000 official-training
-images; final sequences use only official test images.  Spatial transformers provide the standard
+images; final sequences use only official test images.  Official-test images were never used for
+gradient training or early stopping.  However, transformed official-test examples from debug seeds
+901 and 902 were inspected and informed protocol amendments; the exact debug image indices cannot
+be reconstructed.  The final MNIST results are therefore prespecified post-amendment
+development-set evidence, not a strictly untouched confirmatory benchmark.  Spatial transformers provide the standard
 differentiable resampling mechanism \cite{jaderberg2015stn}; they do not make discrete
 interpolation an exact group action.
 
 Training-pair rotations have magnitudes in $[4^\circ,12^\circ]$ and translations in
-$[0.03,0.08]$.  Pair starting translations cover $[-0.45,0.45]^2$ to include the reachable
-length-24 support.  Sequence tests start in $[-0.10,0.10]^2$.  Interpolation uses rotations
+$[0.03,0.08]$.  Pair starting translations cover $[-0.45,0.45]^2$, which contains the observed
+support of the prespecified sampled length-24 trajectories; this is not a claim about every
+combinatorially reachable path.  Starting angles are uniform on $[-\pi,\pi]$ and starting translation
+coordinates are uniform over the stated squares.  Training-pair translation directions are uniform
+on $[-\pi,\pi]$; sequence programs instead use the signed $x$- and $y$-axis primitives in
+Eq.~\eqref{eq:primitives}.  Sequence tests start in $[-0.10,0.10]^2$.  Interpolation uses rotations
 $6^\circ$ or $10^\circ$ and translations $0.04$ or $0.07$; extrapolation uses rotations
 $16^\circ$, $20^\circ$, or $24^\circ$ and translations $0.10$, $0.13$, or $0.16$.  Each encoder seed is trained
-independently with batch size 128, learning rate $10^{-3}$, at most 40 epochs, and patience 6.
+independently with Adam, zero weight decay, batch size 128, learning rate $10^{-3}$, at most 40
+epochs, and patience 6; the minimum-validation-loss checkpoint is restored.
 
 Programs reuse the parity construction and include order-only, velocity-only, joint-OOD,
 adjacent-swap, commutator, and commuting-control conditions at compatible horizons through 24.
@@ -551,16 +629,17 @@ Each condition contains 500 sequences per encoder seed.  Every target frame is r
 the original padded digit at the cumulative float64 pose; the preceding rasterized frame is never
 warped recursively.  Every aggregator receives the same frozen encoder outputs on a given
 sequence.  The initial pose is supplied to all methods, so the task is oracle-initialized visual
-odometry, not global relocalization.
+odometry, not global relocalization.  The visual comparison changes only the analytic aggregator:
+ordered scan, serial product, factorized flows, Lie-additive, or BCH-2.  The generic GRU, learned
+composer, and independent-flow GRU are synthetic-only comparisons.
 
 The primary MNIST endpoint is final-step eight-landmark RMSE on odd-template, extrapolated-velocity,
 length-24 programs.  Secondary endpoints include path landmark RMSE, wrapped angle error,
 translation error, frame mean-squared error, foreground intersection-over-union, digit-stratified
 errors, and link error stratified by absolute position and retained foreground.  Symmetric digits
 can make rotation intrinsically ambiguous; per-digit reporting prevents this from being hidden by
-an overall average.  KTH is a precedent for motion-sequence evaluation \cite{schuldt2004kth}, but
-we do not include it: controlled pose labels and an auditable rendering pipeline are more important
-for the present mechanism test.
+an overall average.  Retained foreground is the rendered frame's summed intensity divided by that
+of its untransformed padded source.
 
 \subsection{Metrics and statistical analysis}
 
@@ -572,14 +651,27 @@ Let $\hat p_t$ and $p_t$ denote predicted and target poses.  We report
         \norm{\hat p_t\!\cdot\ell_j-p_t\!\cdot\ell_j}_2^2\right)^{1/2},
  \label{eq:metrics}
 \end{align}
-where $\ell_j$ are eight equally spaced points on the unit circle.  The landmark metric jointly
-reflects angle and translation without choosing an arbitrary scalar conversion.  Image metrics are
-mean-squared error (MSE) and foreground intersection-over-union (IoU) at threshold 0.5.
+where $\ell_j$ are eight equally spaced points on a circle of radius $r$.  Their mean is zero, so
+the rotation--translation cross term vanishes and
+\begin{equation}
+ e_L(t)^2=\norm{\hat u_t-u_t}_2^2
+ +4r^2\sin^2\!\left(\frac{\operatorname{wrap}(\hat\theta_t-\theta_t)}{2}\right).
+ \label{eq:landmark-decomposition}
+\end{equation}
+The primary convention sets $r=1$ in the translation coordinates of each experiment.  This is a
+declared scale convention, not an intrinsic metric on $\SE(2)$.  We therefore always report
+$e_R$ in radians and $e_u$ in translation units, and recompute $e_L$ at
+$r\in\{0.25,0.5,1.0\}$ as a sensitivity analysis.  Image metrics are mean-squared error (MSE) and
+foreground intersection-over-union (IoU) at threshold 0.5.
 
 Comparisons are paired by sequence and, in the learned tier, by encoder outputs.  We report every
-seed, mean and standard deviation across seeds, and a 95\% hierarchical percentile-bootstrap
-interval that resamples encoder seeds and then sequences.  Oracle results use a paired sequence
-bootstrap.  The primary learned-link claim is considered supported only if \method improves the
+seed and the mean and standard deviation across the three seed clusters.  For each primary
+comparison, the effect is the within-sequence difference
+$\Delta=e_{\text{Lie-Scan}}-e_{\text{baseline}}$.  Its interval uses 2,000 replicates of a paired
+hierarchical percentile bootstrap: each replicate resamples the three seed clusters with
+replacement and then resamples paired sequence indices within each selected cluster.  With only
+three clusters, these 95\% intervals are descriptive summaries of the observed hierarchy, not
+population guarantees.  The primary learned-link claim is considered supported only if \method improves the
 primary endpoint over both factorized and Lie-additive aggregation for all three encoder seeds.
 P-values are not used as a substitute for raw effects and intervals.
 
@@ -589,19 +681,23 @@ We compare serial and parallel prefixes on random float32 and float64 paths thro
 including gradient agreement.  Random dynamic frames test Eq.~\eqref{eq:gauge-prefix}.  An exact
 finite control uses $C_4\ltimes\mathbb Z_{31}^2$, whose quarter rotations and modular translations
 are integer group operations and pixel permutations.  A separate continuous-image test compares
-one composed warp with two successive bilinear warps.  Finally, matched scan and loop workloads are
-timed with synchronization, input generation excluded, 3 warm-ups, and 20 recorded blocks for each
-condition.
+one composed warp with two successive bilinear warps.  Finally, matched pose-only $\SE(2)$ scan and
+loop workloads are timed in eager PyTorch on the MPS device, with synchronization, input generation
+excluded, 3 warm-ups, and 20 recorded blocks for each condition.  The timed region contains neither
+the image encoder nor the formal affine extension.  Peak memory was not measured, so we make no
+memory-efficiency claim.
 
 \subsection{Reproducibility and compute budget}
 
 Each run stores the resolved configuration, seed, command, software versions, device, Git revision,
 dirty-tree status, and wall time.  Raw outputs are per-sequence tables; summary tables and figures
 are derived from them.  An inventory records file sizes and Secure Hash Algorithm 256-bit
-(SHA-256) digests.  Test data are never
-used for early stopping or hyperparameter selection.  Accelerator-assigned wall time is appended to
+(SHA-256) digests.  Final evaluation records are never used for early stopping, and official-test
+images receive no gradient updates; the MNIST development leakage is disclosed above rather than
+hidden by a seed change.  Accelerator-assigned wall time is appended to
 a single ledger and capped below 24 hours.  The reported audit environment is Python 3.12.9,
-PyTorch 2.13.0, and Apple's Metal Performance Shaders (MPS) backend on an arm64 macOS host.  These
+eager PyTorch 2.13.0, and Apple's Metal Performance Shaders (MPS) backend on an Apple M2 Pro with a
+16-core GPU and arm64 macOS.  These
 implementation details are part of the
 result, because parallel-scan timing is hardware and framework dependent.
 
@@ -651,17 +747,20 @@ rules out describing bilinear rasterization as an exact representation of contin
 
 \subsection{Reference implementation timing}
 
-Table~\ref{tab:timing} reports synchronized MPS timing for batch 128 in float32.  At length 2,048,
-the Hillis--Steele tensor implementation is 20.5 times faster than the Python serial loop for the
-forward pass and 24.4 times faster for forward plus backward (ratios of medians).  This is a
-measurement of these implementations, not a hardware-independent complexity result: the scan does
-$O(T\log T)$ work, whereas the loop incurs $T$ sequential framework launches.
+Table~\ref{tab:timing} reports synchronized eager-PyTorch MPS timing for a pose-only $\SE(2)$
+prefix workload with batch 128 in float32.  At length 2,048, the Hillis--Steele tensor
+implementation is 20.5 times faster than the Python serial loop for the forward pass and 24.4 times
+faster for forward plus backward (ratios of medians).  This is a measurement of these
+implementations on an Apple M2 Pro, not a hardware-independent complexity result: the scan does
+$O(T\log T)$ work, whereas the loop incurs $T$ sequential framework launches.  Peak memory was not
+measured.
 
 \begin{table}[t]
 \centering
 \small
-\caption{Median milliseconds [interquartile range] over 20 synchronized timing blocks on Apple
-MPS, float32, batch 128.  Input generation is excluded.}
+\caption{Median milliseconds [interquartile range] over 20 synchronized timing blocks on the
+16-core-GPU Apple M2 Pro MPS device, eager PyTorch, float32, batch 128.  The timed pose-only region
+excludes input generation, image encoding, rasterization, and the formal affine extension.}
 \label{tab:timing}
 \begin{tabular}{rrrrr}
 \toprule
@@ -679,10 +778,11 @@ $T$ & Serial & Hillis--Steele & Serial & Hillis--Steele \\
 
 \subsection{Synthetic integration}
 
-\pending{Replace this paragraph with the final preregistered synthetic results.  Report the primary
+\pending{Replace this paragraph with the final prespecified synthetic results.  Report the primary
 length-24 odd-plus-velocity-extrapolation landmark RMSE for every method and seed; the paired
 bootstrap interval; commuting, adjacent-swap, commutator, and length controls; parameter counts;
-and every exception to the expected ordering.  Do not select conditions after inspection.}
+rotation and translation components; landmark-radius sensitivity; and every exception to the
+expected ordering.  Do not select conditions after inspection.}
 
 \begin{table}[t]
 \centering
@@ -720,7 +820,8 @@ prespecified conditions rather than selected examples.}}
 rotation and translation errors, then the primary joint-OOD length-24 landmark result for every
 seed.  State explicitly whether Lie-Scan beats both prespecified additive comparators for all three
 seeds.  Decompose oracle-link, local-link, aggregation, raster, position, visibility, and per-digit
-effects; report failures prominently.}
+effects; report rotation and translation components and landmark-radius sensitivity; report
+failures prominently.}
 
 \begin{table}[t]
 \centering
@@ -763,7 +864,8 @@ The parity split asks whether a learned aggregator can infer composition rather 
 frequencies.  It is deliberately stricter than random holdout: every word contains the same six
 tokens, and low-order aggregate statistics are balanced.  It is not a proof that all shortcuts are
 removed.  Parity itself is a global property, and finite neural networks could exploit signatures
-not covered by the audit.  This is why adjacent swaps, commutator loops, commuting controls, and
+not covered by the audit.  This is why adjacent swaps, commutator-token controls, commuting
+controls, and
 length/velocity axes are reported jointly.
 
 \method and FERNN solve related but nonidentical problems.  FERNN can process an unknown constant
@@ -784,16 +886,18 @@ makes no empirical claim of outperforming the official architecture.
     \item \textbf{Discrete images are not a continuous group representation.} Bilinear
     interpolation, zero padding, cropping, and finite support break exact composition.  A larger
     canvas reduces clipping but does not remove resampling error.
-    \item \textbf{Piecewise-constant motion is assumed.} One link summarizes each interval.
-    Rapidly varying within-step velocity requires a Lie integrator such as Magnus or
+    \item \textbf{Within-step dynamics are not modeled.} One supplied link summarizes each
+    interval.  Exact discrete composition does not imply that the link exactly integrates an
+    underlying continuous trajectory.  Rapidly varying within-step velocity requires a Lie integrator such as Magnus or
     Runge--Kutta--Munthe-Kaas methods
     \cite{blanes2009magnus,munthekaas1998rungekutta}; it is outside the claim.
     \item \textbf{The empirical domain is small.} $\SE(2)$ pose integration and transformed MNIST
     isolate the mechanism, but do not establish performance in cluttered video, occlusion, 3D
     scenes, or control.  The eight-landmark metric is task agnostic but synthetic.
-    \item \textbf{Affine scan layers restrict within-layer nonlinearities.} Arbitrary nonlinear
-    RNN transitions are not closed under a finite-dimensional associative composition.  Stacking
-    with nonlinear maps trades some parallel structure for expressivity.
+    \item \textbf{The affine extension is formal.} Arbitrary nonlinear RNN transitions are not
+    closed under a finite-dimensional associative composition, and we do not evaluate the derived
+    affine-composition monoid as a learned hidden-state architecture.  Stacking affine scan layers
+    with nonlinear maps would trade some parallel structure for expressivity.
     \item \textbf{The reference scan is not work optimal.} Hillis--Steele performs
     $O(T\log T)$ work.  Its observed MPS speedup reflects vectorization and reduced sequential
     launches, not a universal latency guarantee.
@@ -811,8 +915,9 @@ Time-varying rigid motions should be represented as an ordered path, not as an u
 flow coordinates.  The resulting recurrence is almost embarrassingly simple: compose group links
 in time order and use associativity to scan.  The important details are the composition direction,
 the two-endpoint frame-change law, and the boundary between exact latent algebra and inexact
-perception or rasterization.  The affine semidirect rule extends this structure to a useful class of
-hidden-state recurrences.  \pending{Add one sentence stating the final synthetic and MNIST verdict,
+perception or rasterization.  The formal affine-composition rule extends this structure to a
+scannable class of hidden-state recurrences, but is not empirically evaluated here.
+\pending{Add one sentence stating the final synthetic and MNIST verdict,
 including any failed hypothesis.}  More realistic applications should preserve the same
 separation: evaluate the motion encoder, the group aggregator, and the observation action as three
 distinct sources of error.
@@ -846,15 +951,16 @@ V(\omega)=\frac{\sin\omega}{\omega}I+
 \frac{1-\cos\omega}{\omega}J.
 \label{eq:se2-exp}
 \end{equation}
-Taylor expansions are used at $|\omega|<10^{-4}$ to remove the apparent singularity.  The BCH-2
-baseline follows
+Taylor expansions are used at $|\omega|<10^{-4}$ to remove the apparent singularity.  Each local
+binary update of the BCH-2 baseline follows
 \[
 \Log(\Exp\xi\,\Exp\eta)
-=\xi+\eta+\tfrac12[\xi,\eta]+O(\norm{\xi}^3+\norm{\eta}^3),
+=\xi+\eta+\tfrac12[\xi,\eta]
+ +O\!\left((\norm{\xi}+\norm{\eta})^3\right),
 \]
-with $\xi$ the current (left) increment and $\eta$ the accumulated prefix.  Its truncation error
-can grow with magnitude and path length; it is an approximation baseline, not an exact group
-method.
+as $\norm{\xi}+\norm{\eta}\to0$, with $\xi$ the current (left) increment and $\eta$ the accumulated
+prefix.  Recursive use can leave this local regime and propagate higher-order terms with truncated
+coefficients.  It is an approximation baseline, not an exact group method.
 
 \section{Parity-split audit}
 \label{app:split}
@@ -862,16 +968,21 @@ method.
 Assign the six distinct primitive labels in Eq.~\eqref{eq:primitives} the integers $0$ through 5.
 A word is even when its inversion count is even and odd otherwise.  Multiplying any word by one
 fixed adjacent transposition gives a bijection between the 360 even and 360 odd permutations.
-Hence class size and complete token multisets match exactly.  The implementation additionally
-enumerates both sets and compares the following counters bit for bit:
+Hence class size and complete token multisets match exactly.  The implementation performs the
+following audits:
 \begin{enumerate}[leftmargin=*]
-    \item $(\text{position},\text{token})$ counts for all six positions and tokens;
-    \item position-agnostic contiguous unigram, bigram, trigram, and four-gram counts; and
+    \item compare $(\text{position},\text{token})$ counts over both complete sets bit for bit;
+    \item compare position-agnostic contiguous unigram, bigram, trigram, and four-gram counts over
+    both complete sets bit for bit; and
     \item exact transition-byte fingerprints across train, validation, and final test records.
 \end{enumerate}
-All structural counters must pass before a final run is accepted.  Magnitude jitter in training and
-validation makes accidental equality with nominal final-test transitions negligible, while byte
-fingerprints test rather than assume absence of overlap.
+The $n\le4$ cutoff was frozen as a local-statistics audit before final outcomes; it is not a claim
+that five-grams are unequal.  A complete six-gram is the whole word and therefore necessarily
+reveals the held-out parity.  Exact balance claims apply to the enumerated template sets, whereas
+finite sampled datasets contain only approximately balanced counts because templates are drawn
+with replacement.  All complete-set structural counters must pass before a final run is accepted.
+Magnitude jitter in training and validation makes accidental equality with nominal final-test
+transitions negligible, while byte fingerprints test rather than assume absence of overlap.
 
 Matching local counters does not imply matching every statistic.  In particular, the sets differ
 by parity, a property of the global order.  This is intentional: the desired generalization is to a
@@ -899,20 +1010,24 @@ separate approximation even when the group product is correct.
 \begin{table}[htbp]
 \centering
 \small
+\setlength{\tabcolsep}{4pt}
 \caption{Prespecified synthetic evaluation axes.  ``Joint'' means odd parity and extrapolated
-velocity.  Counts are per seed and condition.}
-\begin{tabular}{llll}
+velocity.  The exact-nominal even condition is called in-support rather than IID because training
+magnitudes are jittered.  Commutator tokens are listed in chronological order; the endpoint product
+follows the left-multiplication convention of Eq.~\eqref{eq:pose-recurrence}.  Counts are per seed
+and condition.}
+\begin{tabular}{p{0.20\linewidth}p{0.22\linewidth}p{0.25\linewidth}p{0.20\linewidth}}
 \toprule
 Family & Order & Velocity & Horizons \\
 \midrule
-IID & even & train nominal & 6, 12, 24, 48, 96 \\
+In-support even & even & train nominal & 6, 12, 24, 48, 96 \\
 Order OOD & odd & train nominal & 6, 12, 24, 48, 96 \\
 Interpolation & even & interpolation & 6, 12, 24, 48, 96 \\
 Extrapolation & even & extrapolation & 6, 12, 24, 48, 96 \\
-Joint primary & odd & extrapolation & 24 \\
-Adjacent swap & paired even/odd & matched & 6, 12, 24, 48, 96 \\
-Commutator & $RTR^{-1}T^{-1}$ & train nominal & 12, 24, 48, 96 \\
-Commuting controls & rotation-only or translation-only & matched & 12, 24, 48, 96 \\
+Joint OOD (primary at 24) & odd & extrapolation & 6, 12, 24, 48, 96 \\
+Adjacent swap & paired even/odd & train and extrapolation & 6, 12, 24, 48, 96 \\
+Commutator & tokens $R,T,R^{-1},T^{-1}$ & train nominal & 12, 24, 48, 96 \\
+Commuting controls & rotation-only or translation-only & train nominal & 12, 24, 48, 96 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -920,19 +1035,22 @@ Commuting controls & rotation-only or translation-only & matched & 12, 24, 48, 9
 \begin{table}[htbp]
 \centering
 \small
-\caption{Prespecified MNIST evaluation axes.  Counts are 500 sequences per condition and encoder
-seed.}
-\begin{tabular}{llll}
+\setlength{\tabcolsep}{4pt}
+\caption{Prespecified MNIST evaluation axes.  ``In-range'' denotes the discrete axis-aligned
+sequence regime, not an IID draw from the continuous-direction pair-training distribution.
+Commutator tokens are chronological.  Counts are 500 sequences per condition and encoder seed.}
+\begin{tabular}{p{0.20\linewidth}p{0.22\linewidth}p{0.25\linewidth}p{0.20\linewidth}}
 \toprule
 Family & Order & Velocity & Horizons \\
 \midrule
-IID & even & in range & 6, 12, 24 \\
+In-range even & even & in range & 6, 12, 24 \\
 Order OOD & odd & in range & 6, 12, 24 \\
 Velocity interpolation & even and odd & interpolation & 6, 12, 24 \\
 Velocity extrapolation & even and odd & extrapolation & 6, 12, 24 \\
-Joint primary & odd & extrapolation & 24 \\
-Adjacent swap & paired even/odd & matched & 6, 12, 24 \\
-Commutator / commuting controls & specified four-step words & matched & 4, 12, 24 \\
+Joint OOD (primary at 24) & odd & extrapolation & 6, 12, 24 \\
+Adjacent swap & paired even/odd & in range and extrapolation & 6, 12, 24 \\
+Commutator & tokens $R,T,R^{-1},T^{-1}$ & in range & 4, 12, 24 \\
+Commuting controls & rotation-only or translation-only & in range & 4, 12, 24 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -954,8 +1072,10 @@ metric was inspected:
     runs had been inspected.
     \item The MNIST pair loss was normalized by fixed rotation and translation scales, pair-position
     support was widened, velocity regimes were named, the endpoint was changed to absolute
-    oracle-initialized pose, and control horizons were matched by step count.  Two non-final debug
-    seeds (901 and 902), but no final seed or final test metric, had been inspected.
+    oracle-initialized pose, and control horizons were matched by step count.  Transformed
+    official-test examples from two non-final debug seeds (901 and 902) had been inspected, and the
+    exact image indices were not retained.  No final-seed aggregate metric had been inspected, but
+    this exposure means the MNIST benchmark is not a pristine held-out confirmation.
 \end{enumerate}
 These amendments are methodological provenance, not post-hoc explanations of final outcomes.
 
