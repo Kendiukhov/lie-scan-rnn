@@ -33,6 +33,10 @@ CONTROL_STYLE = {
     "translation-control": ("Translations only", "#009E73", "o"),
     "rotation-control": ("Rotations only", "#CC79A7", "s"),
 }
+REGIME_STYLE = {
+    "train": ("Training velocity", "#0072B2", "o", "-"),
+    "extrapolation": ("Extrapolated velocity", "#D55E00", "s", "--"),
+}
 
 
 def main() -> None:
@@ -58,6 +62,7 @@ def main() -> None:
         "architecture": architecture_figure(),
         "synthetic_results": synthetic_figure(inputs),
         "mnist_results": mnist_figure(inputs),
+        "encoder_diagnostics": encoder_diagnostics_figure(inputs),
         "numerical_parallelism": numerical_figure(inputs),
     }
     try:
@@ -71,9 +76,12 @@ def main() -> None:
 def load_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
     """Load inputs before creating the output directory, avoiding empty failed runs."""
 
+    link_diagnostics = read_required_csv(arguments.vision_run / "link_diagnostics.csv.gz")
+    validate_link_diagnostics(link_diagnostics)
     return {
         "synthetic_raw": read_csv_or_empty(arguments.synthetic_run / "per_sequence.csv.gz"),
         "vision_raw": read_csv_or_empty(arguments.vision_run / "per_sequence.csv.gz"),
+        "link_diagnostics": link_diagnostics,
         "synthetic_summary": read_csv_or_empty(arguments.analysis / "synthetic_summary.csv"),
         "vision_summary": read_csv_or_empty(arguments.analysis / "vision_summary.csv"),
         "synthetic_adjacent": read_csv_or_empty(
@@ -90,6 +98,14 @@ def read_csv_or_empty(path: Path) -> pd.DataFrame:
     """Read an optional table; an absent artifact is represented explicitly as empty."""
 
     return pd.read_csv(path) if path.is_file() else pd.DataFrame()
+
+
+def read_required_csv(path: Path) -> pd.DataFrame:
+    """Read a required table and name the missing artifact clearly."""
+
+    if not path.is_file():
+        raise FileNotFoundError(f"required diagnostics artifact does not exist: {path}")
+    return pd.read_csv(path)
 
 
 def read_json_or_empty(path: Path) -> dict[str, Any]:
@@ -398,6 +414,348 @@ def mnist_figure(inputs: dict[str, Any]) -> Figure:
     figure.suptitle("Rotating and translating MNIST", fontsize=14, weight="bold", y=0.995)
     figure.tight_layout(rect=(0.0, 0.10, 1.0, 0.97), h_pad=2.3, w_pad=1.8)
     return figure
+
+
+def encoder_diagnostics_figure(inputs: dict[str, Any]) -> Figure:
+    """Plot frame-pair encoder errors against position, visibility, and digit."""
+
+    records = select_diagnostic_regimes(inputs["link_diagnostics"])
+    figure, axes = plt.subplots(2, 2, figsize=(11.5, 8.0))
+
+    plot_binned_encoder_metric(
+        axes[0, 0],
+        records.loc[records["primitive"] == "rotation"],
+        x_column="initial_radius",
+        metric_column="link_rotation_error_rad",
+        metric_scale=180.0 / np.pi,
+        title="Rotation links: position dependence",
+        xlabel="Initial radius (normalized canvas units)",
+        ylabel="Absolute rotation link error (degrees)",
+    )
+    plot_binned_encoder_metric(
+        axes[0, 1],
+        records.loc[records["primitive"] == "translation"],
+        x_column="initial_radius",
+        metric_column="link_translation_error",
+        metric_scale=1.0,
+        title="Translation links: position dependence",
+        xlabel="Initial radius (normalized canvas units)",
+        ylabel="Translation link error (normalized canvas units)",
+    )
+    plot_binned_encoder_metric(
+        axes[1, 0],
+        records,
+        x_column="next_retained_mass",
+        metric_column="link_landmark_rmse",
+        metric_scale=1.0,
+        title="Visibility dependence",
+        xlabel="Foreground mass retained after motion",
+        ylabel="Link landmark RMSE (normalized canvas units)",
+    )
+    plot_digit_encoder_metric(axes[1, 1], records)
+
+    add_panel_labels(axes)
+    regime_handles = []
+    for regime, (_default_label, color, marker, linestyle) in REGIME_STYLE.items():
+        regime_handles.append(
+            Line2D(
+                [],
+                [],
+                label=diagnostic_regime_label(records, regime),
+                color=color,
+                marker=marker,
+                linestyle=linestyle,
+            )
+        )
+    figure.legend(
+        handles=regime_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.018),
+        ncol=2,
+    )
+    figure.text(
+        0.5,
+        0.003,
+        "Each point gives equal weight to each seed. Continuous axes use six pooled "
+        "quantile bins; bands/error bars show ±1 SD across seed means when available.",
+        ha="center",
+        va="bottom",
+        fontsize=7.5,
+        color="#444444",
+    )
+    figure.suptitle("Frame-pair encoder diagnostics", fontsize=14, weight="bold", y=0.995)
+    figure.tight_layout(rect=(0.0, 0.10, 1.0, 0.96), h_pad=2.2, w_pad=2.0)
+    return figure
+
+
+def validate_link_diagnostics(records: pd.DataFrame) -> None:
+    """Reject incomplete encoder diagnostics before creating any output files."""
+
+    required = {
+        "seed",
+        "primitive",
+        "initial_radius",
+        "link_rotation_error_rad",
+        "link_translation_error",
+        "link_landmark_rmse",
+        "next_retained_mass",
+        "digit_label",
+    }
+    missing = required - set(records.columns)
+    if missing:
+        raise ValueError(f"link diagnostics are missing required columns: {sorted(missing)}")
+    diagnostic_regime_column(records)
+    primitives = set(records["primitive"].dropna().astype(str).str.lower())
+    missing_primitives = {"rotation", "translation"} - primitives
+    if missing_primitives:
+        raise ValueError(
+            "link diagnostics are missing required primitive rows: "
+            f"{sorted(missing_primitives)}"
+        )
+    select_diagnostic_regimes(records)
+
+
+def diagnostic_regime_column(records: pd.DataFrame) -> str:
+    """Resolve the regime field used by current and earlier experiment artifacts."""
+
+    for column in ("velocity_regime", "evaluation_condition", "regime", "condition"):
+        if column in records:
+            return column
+    raise ValueError(
+        "link diagnostics require one regime column: velocity_regime, "
+        "evaluation_condition, regime, or condition"
+    )
+
+
+def select_diagnostic_regimes(records: pd.DataFrame) -> pd.DataFrame:
+    """Select comparable training-support and velocity-extrapolation records."""
+
+    regime_column = diagnostic_regime_column(records)
+    raw_values = records[regime_column].dropna().astype(str).unique().tolist()
+    normalized = {value: normalize_regime(value) for value in raw_values}
+    train_value = first_matching_regime(
+        normalized,
+        ("mnist_train", "train", "training", "iid"),
+        contains="train",
+    )
+    extrapolation_value = first_matching_regime(
+        normalized,
+        (
+            "mnist_extrapolation",
+            "velocity_extrapolation",
+            "joint_ood",
+            "extrapolation",
+            "extrap",
+        ),
+        contains="extrap",
+    )
+    if train_value is None or extrapolation_value is None:
+        raise ValueError(
+            "link diagnostics must contain training and extrapolation regimes; "
+            f"found {sorted(raw_values)} in {regime_column!r}"
+        )
+    selected = records.loc[
+        records[regime_column].isin((train_value, extrapolation_value))
+    ].copy()
+    selected["_plot_regime"] = selected[regime_column].map(
+        {train_value: "train", extrapolation_value: "extrapolation"}
+    )
+    extrapolation_label = (
+        "Joint OOD"
+        if normalize_regime(extrapolation_value) == "joint_ood"
+        else "Extrapolated velocity"
+    )
+    selected["_plot_label"] = selected[regime_column].map(
+        {train_value: "Training velocity", extrapolation_value: extrapolation_label}
+    )
+    selected["primitive"] = selected["primitive"].astype(str).str.lower()
+    return selected
+
+
+def normalize_regime(value: str) -> str:
+    """Normalize a regime label without weakening exact preferred matches."""
+
+    return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def first_matching_regime(
+    normalized: dict[str, str], preferred: tuple[str, ...], *, contains: str
+) -> str | None:
+    """Return the raw label for the first preferred normalized regime."""
+
+    for candidate in preferred:
+        for raw_value, normalized_value in normalized.items():
+            if normalized_value == candidate:
+                return raw_value
+    for raw_value, normalized_value in normalized.items():
+        if contains in normalized_value:
+            return raw_value
+    return None
+
+
+def diagnostic_regime_label(records: pd.DataFrame, regime: str) -> str:
+    """Return the unambiguous display label attached during regime selection."""
+
+    labels = records.loc[records["_plot_regime"] == regime, "_plot_label"].unique()
+    if len(labels) != 1:
+        raise ValueError(f"expected one display label for diagnostic regime {regime!r}")
+    return str(labels[0])
+
+
+def plot_binned_encoder_metric(
+    axis: Axes,
+    records: pd.DataFrame,
+    *,
+    x_column: str,
+    metric_column: str,
+    metric_scale: float,
+    title: str,
+    xlabel: str,
+    ylabel: str,
+) -> None:
+    """Plot pooled-quantile bins after averaging rows within each seed."""
+
+    if records.empty:
+        raise ValueError(f"encoder diagnostic panel {title!r} has no matching rows")
+    summary = binned_seed_summary(
+        records,
+        x_column=x_column,
+        metric_column=metric_column,
+        metric_scale=metric_scale,
+        bin_count=6,
+    )
+    upper_values: list[float] = []
+    for regime in REGIME_STYLE:
+        rows = summary.loc[summary["_plot_regime"] == regime].sort_values("bin_index")
+        if rows.empty:
+            raise ValueError(f"encoder diagnostic panel {title!r} has no {regime} rows")
+        _default_label, color, marker, linestyle = REGIME_STYLE[regime]
+        label = diagnostic_regime_label(records, regime)
+        x_values = rows["bin_center"].to_numpy(dtype=float)
+        means = rows["metric_mean"].to_numpy(dtype=float)
+        std = rows["metric_seed_std"].to_numpy(dtype=float)
+        axis.plot(
+            x_values,
+            means,
+            color=color,
+            marker=marker,
+            linestyle=linestyle,
+            label=label,
+        )
+        available_std = np.where(np.isfinite(std), std, 0.0)
+        lower = np.maximum(means - available_std, 0.0)
+        upper = means + available_std
+        axis.fill_between(
+            x_values,
+            lower,
+            upper,
+            where=np.isfinite(std),
+            color=color,
+            alpha=0.13,
+            linewidth=0.0,
+        )
+        upper_values.extend(upper.tolist())
+    axis.set_title(title)
+    axis.set_xlabel(xlabel)
+    axis.set_ylabel(ylabel)
+    set_nonnegative_limits(axis, pd.Series(upper_values, dtype=float))
+
+
+def binned_seed_summary(
+    records: pd.DataFrame,
+    *,
+    x_column: str,
+    metric_column: str,
+    metric_scale: float,
+    bin_count: int,
+) -> pd.DataFrame:
+    """Return equal-seed summaries in shared pooled-quantile bins."""
+
+    columns = ["seed", "_plot_regime", x_column, metric_column]
+    working = records[columns].copy()
+    working[x_column] = pd.to_numeric(working[x_column], errors="coerce")
+    working[metric_column] = pd.to_numeric(working[metric_column], errors="coerce")
+    working = working.replace([np.inf, -np.inf], np.nan).dropna()
+    if working.empty:
+        raise ValueError(f"no finite {x_column}/{metric_column} diagnostic pairs")
+    edges = np.unique(
+        np.quantile(working[x_column].to_numpy(dtype=float), np.linspace(0.0, 1.0, bin_count + 1))
+    )
+    if len(edges) < 3:
+        raise ValueError(f"{x_column} requires at least three distinct pooled bin edges")
+    working["bin_index"] = pd.cut(
+        working[x_column], bins=edges, include_lowest=True, labels=False
+    )
+    working["scaled_metric"] = working[metric_column] * metric_scale
+    seed_means = (
+        working.groupby(["_plot_regime", "seed", "bin_index"], observed=True)[
+            "scaled_metric"
+        ]
+        .mean()
+        .reset_index()
+    )
+    grouped = seed_means.groupby(["_plot_regime", "bin_index"], observed=True)[
+        "scaled_metric"
+    ]
+    summary = grouped.agg(metric_mean="mean", metric_seed_std="std", seed_count="count")
+    summary = summary.reset_index()
+    centers = (edges[:-1] + edges[1:]) / 2.0
+    summary["bin_index"] = summary["bin_index"].astype(int)
+    summary["bin_center"] = summary["bin_index"].map(dict(enumerate(centers)))
+    return summary
+
+
+def plot_digit_encoder_metric(axis: Axes, records: pd.DataFrame) -> None:
+    """Plot seed-balanced link landmark error for each MNIST digit."""
+
+    working = records[["seed", "_plot_regime", "digit_label", "link_landmark_rmse"]].copy()
+    working["digit_label"] = pd.to_numeric(working["digit_label"], errors="coerce")
+    working["link_landmark_rmse"] = pd.to_numeric(
+        working["link_landmark_rmse"], errors="coerce"
+    )
+    working = working.replace([np.inf, -np.inf], np.nan).dropna()
+    if working.empty:
+        raise ValueError("per-digit encoder diagnostic has no finite rows")
+    seed_means = (
+        working.groupby(["_plot_regime", "seed", "digit_label"], observed=True)[
+            "link_landmark_rmse"
+        ]
+        .mean()
+        .reset_index()
+    )
+    summary = (
+        seed_means.groupby(["_plot_regime", "digit_label"], observed=True)[
+            "link_landmark_rmse"
+        ]
+        .agg(metric_mean="mean", metric_seed_std="std", seed_count="count")
+        .reset_index()
+    )
+    upper_values: list[float] = []
+    for regime in REGIME_STYLE:
+        rows = summary.loc[summary["_plot_regime"] == regime].sort_values("digit_label")
+        if rows.empty:
+            raise ValueError(f"per-digit encoder diagnostic has no {regime} rows")
+        _default_label, color, marker, linestyle = REGIME_STYLE[regime]
+        label = diagnostic_regime_label(records, regime)
+        means = rows["metric_mean"].to_numpy(dtype=float)
+        std = rows["metric_seed_std"].to_numpy(dtype=float)
+        available_std = np.where(np.isfinite(std), std, 0.0)
+        axis.errorbar(
+            rows["digit_label"],
+            means,
+            yerr=np.where(np.isfinite(std), std, 0.0),
+            color=color,
+            marker=marker,
+            linestyle=linestyle,
+            capsize=2,
+            label=label,
+        )
+        upper_values.extend((means + available_std).tolist())
+    axis.set_title("Digit-specific link error")
+    axis.set_xlabel("MNIST digit")
+    axis.set_ylabel("Link landmark RMSE (normalized canvas units)")
+    axis.set_xticks(range(10))
+    set_nonnegative_limits(axis, pd.Series(upper_values, dtype=float))
 
 
 def numerical_figure(inputs: dict[str, Any]) -> Figure:
