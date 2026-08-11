@@ -113,6 +113,8 @@ def test_adjacent_swap_supplement_shows_both_regimes_and_all_lengths() -> None:
         for axis in figure.axes:
             assert [int(tick) for tick in axis.get_xticks()] == [6, 12, 24]
             assert len(axis.lines) == 2
+        assert "per six-step word" in " ".join(text.get_text() for text in figure.texts)
+        assert r"|\hat g-g|" in figure.axes[0].get_ylabel()
     finally:
         figures.plt.close(figure)
 

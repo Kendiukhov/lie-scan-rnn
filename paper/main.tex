@@ -1261,12 +1261,13 @@ duplicates \method algebraically, up to floating-point reduction order.}
 \IfFileExists{figures/synthetic_adjacent_all_conditions.pdf}{%
 \includegraphics[width=\linewidth]{figures/synthetic_adjacent_all_conditions.pdf}%
 }{\fbox{\rule{0pt}{1.65in}\rule{0.94\linewidth}{0pt}}}
-\caption{Complete adjacent-swap paired diagnostic.  The vertical axis is the absolute error between
-the predicted and true change in final landmark position after one adjacent swap; lower is better.
-Both prespecified magnitude regimes, every compatible length, and every named non-serial method are
-shown.  Lines are equal-seed means and bands are $\pm1$ sample standard deviation across the three
-seed means.  Factorized and Lie-additive curves overlap visually.  Serial is omitted because it
-duplicates \method algebraically, up to floating-point reduction order.}
+\caption{Complete adjacent-swap paired diagnostic.  The vertical axis is the absolute error in the
+recovered endpoint landmark-displacement magnitude, $|\widehat g-g|$; lower is better.  Each paired
+sequence differs by one adjacent swap per six-step word.  Both prespecified magnitude regimes,
+every compatible length, and every named non-serial method are shown.  Lines are equal-seed means
+and bands are $\pm1$ sample standard deviation across the three seed means.  Factorized and
+Lie-additive curves overlap visually.  Serial is omitted because it duplicates \method
+algebraically, up to floating-point reduction order.}
 \label{fig:synthetic-adjacent-full}
 \end{figure}
 

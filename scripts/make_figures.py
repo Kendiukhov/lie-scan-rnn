@@ -671,7 +671,7 @@ def synthetic_adjacent_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
         axis.set_yscale("log")
         axis.set_xticks(lengths, [str(length) for length in lengths])
         axis.set_xlabel("Sequence length $T$")
-    axes[0].set_ylabel("Absolute paired-gap error (pose units)")
+    axes[0].set_ylabel(r"Absolute gap-magnitude error $|\hat g-g|$ (pose units)")
     add_panel_labels(axes)
     figure.legend(
         handles=method_legend_handles(methods),
@@ -682,7 +682,9 @@ def synthetic_adjacent_all_conditions_figure(inputs: dict[str, Any]) -> Figure:
     figure.text(
         0.5,
         0.008,
-        "Absolute error between predicted and true endpoint displacement after one adjacent swap.\n"
+        "Absolute error in recovered endpoint landmark-displacement magnitude, |ĝ − g|; paired "
+        "sequences\n"
+        "differ by one adjacent swap per six-step word. "
         "All non-serial methods and lengths are shown; factorized and Lie-additive curves "
         "overlap visually.",
         ha="center",
@@ -1782,7 +1784,7 @@ def plot_seed_comparison(axis: Axes, records: pd.DataFrame, title: str, ylabel: 
 
 
 def plot_adjacent_recovery(axis: Axes, records: pd.DataFrame, title: str) -> None:
-    """Compare the true and predicted change caused by one adjacent swap."""
+    """Compare the true and predicted change caused by one swap per six-step word."""
 
     required = {"method", "target_pair_gap_mean", "predicted_pair_gap_mean"}
     if records.empty or not required.issubset(records.columns):
