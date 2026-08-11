@@ -35,7 +35,7 @@
 \newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
 \newcommand{\pending}[1]{\textcolor{red!70!black}{\textbf{[PENDING: #1]}}}
 
-\title{Lie-Scan RNN: Gauge-Covariant Recurrent Tracking for\\
+\title{Lie-Scan RNN: Ordered Recurrent Tracking for\\
 Time-Varying Noncommuting Symmetries}
 \author{Ihor Kendiukhov}
 \date{August 2026}
@@ -75,13 +75,13 @@ central difficulty of time-varying, noncommuting symmetry: local transformations
 in temporal order.
 
 Flow Equivariant Recurrent Neural Networks (FERNNs) are recurrent neural networks (RNNs) that lift
-their states over a finite bank of constant one-parameter flows and provide exact equivariance in
-their stated setting
-\cite{keller2025fernn}.  This is a useful starting point, but a single fixed flow is not a path of
-arbitrary rotations and translations.  We ask a narrower question: \emph{if a sequence model is
-given a local rigid-motion link at every time step, what recurrent update preserves composition
-order, admits parallel evaluation, and transforms consistently under a different coordinate frame
-at every time?}
+their states over a bank of constant one-parameter flows \cite{keller2025fernn}.  Their idealized
+construction is equivariant on an unbounded flow domain; a finite implemented bank introduces a
+boundary truncation error quantified in the original paper.  This is a useful starting point, but a
+single fixed flow is not a path of arbitrary rotations and translations.  We ask a narrower
+question: \emph{if a sequence model is given a local rigid-motion link at every time step, what
+recurrent update preserves composition order, admits parallel evaluation, and transforms
+consistently under a different coordinate frame at every time?}
 
 Our answer is \method, a group-valued recurrent state with update
 \begin{equation}
@@ -532,15 +532,17 @@ MNIST provides a familiar image source with a fixed official train/test split
 convolutional encoder receives adjacent frames and predicts one relative $\SE(2)$ link.  The
 supervised pair loss divides circular rotation error by the $12^\circ$ training bound and
 translation error by the $0.08$ normalized-coordinate bound before combining them.  Training uses
-30,000 pairs, validation uses 5,000 held-out official-training images, and final sequences use only
-official test images.  Spatial transformers provide the standard differentiable resampling
-mechanism \cite{jaderberg2015stn}; they do not make discrete interpolation an exact group action.
+30,000 freshly sampled pairs per epoch from 50,000 official-training images.  Early stopping uses a
+fixed set of 5,000 pairs sampled from a disjoint, held-out partition of 10,000 official-training
+images; final sequences use only official test images.  Spatial transformers provide the standard
+differentiable resampling mechanism \cite{jaderberg2015stn}; they do not make discrete
+interpolation an exact group action.
 
 Training-pair rotations have magnitudes in $[4^\circ,12^\circ]$ and translations in
 $[0.03,0.08]$.  Pair starting translations cover $[-0.45,0.45]^2$ to include the reachable
 length-24 support.  Sequence tests start in $[-0.10,0.10]^2$.  Interpolation uses rotations
 $6^\circ$ or $10^\circ$ and translations $0.04$ or $0.07$; extrapolation uses rotations
-$16^\circ$ or $24^\circ$ and translations $0.10$ or $0.16$.  Each encoder seed is trained
+$16^\circ$, $20^\circ$, or $24^\circ$ and translations $0.10$, $0.13$, or $0.16$.  Each encoder seed is trained
 independently with batch size 128, learning rate $10^{-3}$, at most 40 epochs, and patience 6.
 
 Programs reuse the parity construction and include order-only, velocity-only, joint-OOD,
@@ -905,11 +907,11 @@ Family & Order & Velocity & Horizons \\
 \midrule
 IID & even & train nominal & 6, 12, 24, 48, 96 \\
 Order OOD & odd & train nominal & 6, 12, 24, 48, 96 \\
-Interpolation & even and odd & interpolation & 6, 12, 24, 48, 96 \\
-Extrapolation & even and odd & extrapolation & 6, 12, 24, 48, 96 \\
+Interpolation & even & interpolation & 6, 12, 24, 48, 96 \\
+Extrapolation & even & extrapolation & 6, 12, 24, 48, 96 \\
 Joint primary & odd & extrapolation & 24 \\
 Adjacent swap & paired even/odd & matched & 6, 12, 24, 48, 96 \\
-Commutator & $RTR^{-1}T^{-1}$ & train/interp./extrap. & 12, 24, 48, 96 \\
+Commutator & $RTR^{-1}T^{-1}$ & train nominal & 12, 24, 48, 96 \\
 Commuting controls & rotation-only or translation-only & matched & 12, 24, 48, 96 \\
 \bottomrule
 \end{tabular}
