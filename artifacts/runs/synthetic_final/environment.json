@@ -1,0 +1,30 @@
+{
+  "command": [
+    "scripts/run_synthetic.py",
+    "--output",
+    "artifacts/runs/synthetic_final",
+    "--config",
+    "configs/pilot.yaml",
+    "--device",
+    "mps"
+  ],
+  "config_path": "/Volumes/Crucial X6/MacBook/Code/ml_papers/lie-scan-rnn/configs/pilot.yaml",
+  "config_sha256": "55c319c866016547080330ce2d5d67ca74a7faae1154f084064bba9a649bd052",
+  "created_at_utc": "2026-08-11T17:10:47.700943+00:00",
+  "git_revision": "e219a835297972b91a913e389b6da0d15b693e35",
+  "git_status_porcelain": "",
+  "machine": "arm64",
+  "packages": {
+    "matplotlib": "3.11.1",
+    "numpy": "2.5.2",
+    "pandas": "2.3.3",
+    "pyyaml": "6.0.3",
+    "scipy": "1.18.0",
+    "torch": "2.13.0",
+    "torchvision": "0.28.0"
+  },
+  "platform": "macOS-26.3-arm64-arm-64bit",
+  "python": "3.12.9 (main, Feb  4 2025, 14:38:38) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "torch_cuda_available": false,
+  "torch_mps_available": true
+}

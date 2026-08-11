@@ -1,0 +1,268 @@
+{
+  "runtime": {
+    "candidate_configs": [
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 32,
+        "learning_rate": 0.0003,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      },
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 32,
+        "learning_rate": 0.001,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      },
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 64,
+        "learning_rate": 0.0003,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      },
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 64,
+        "learning_rate": 0.001,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      },
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 128,
+        "learning_rate": 0.0003,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      },
+      {
+        "batch_size": 256,
+        "gradient_clip_norm": 1.0,
+        "hidden_size": 128,
+        "learning_rate": 0.001,
+        "max_epochs": 60,
+        "min_delta": 0.0,
+        "num_layers": 1,
+        "patience": 8,
+        "translation_scale": 1.0,
+        "weight_decay": 0.0
+      }
+    ],
+    "device": "mps",
+    "dtype": "float32",
+    "evaluation_sequence_lengths": [
+      6,
+      12,
+      24,
+      48,
+      96
+    ],
+    "seeds": [
+      11,
+      23,
+      47
+    ],
+    "smoke": false,
+    "test_sequences_per_condition": 1000,
+    "train_sequences": 20000,
+    "validation_sequences": 3000,
+    "velocity_regimes": {
+      "extrapolation": {
+        "rotation_degrees": [
+          20.0,
+          25.0
+        ],
+        "translation_magnitudes": [
+          2.0,
+          2.5
+        ]
+      },
+      "interpolation": {
+        "rotation_degrees": [
+          7.5,
+          12.5
+        ],
+        "translation_magnitudes": [
+          0.75,
+          1.25
+        ]
+      },
+      "train": {
+        "rotation_degrees": [
+          5.0,
+          10.0,
+          15.0
+        ],
+        "translation_magnitudes": [
+          0.5,
+          1.0,
+          1.5
+        ]
+      }
+    }
+  },
+  "source_config": {
+    "device": "auto",
+    "dtype": "float32",
+    "mnist": {
+      "batch_size": 128,
+      "canvas_size": 64,
+      "control_sequence_lengths": [
+        4,
+        12,
+        24
+      ],
+      "encoder_initial_translation": [
+        -0.45,
+        0.45
+      ],
+      "learning_rate": 0.001,
+      "max_epochs": 40,
+      "pair_train_rotation_range_degrees": [
+        4.0,
+        12.0
+      ],
+      "pair_train_translation_range": [
+        0.03,
+        0.08
+      ],
+      "patience": 6,
+      "rotation_loss_scale_degrees": 12.0,
+      "sequence_extrapolation_rotation_degrees": [
+        16.0,
+        20.0,
+        24.0
+      ],
+      "sequence_extrapolation_translation": [
+        0.1,
+        0.13,
+        0.16
+      ],
+      "sequence_initial_translation": [
+        -0.1,
+        0.1
+      ],
+      "sequence_interpolation_rotation_degrees": [
+        6.0,
+        10.0
+      ],
+      "sequence_interpolation_translation": [
+        0.04,
+        0.07
+      ],
+      "sequence_lengths": [
+        6,
+        12,
+        24
+      ],
+      "sequence_train_rotation_degrees": [
+        4.0,
+        8.0,
+        12.0
+      ],
+      "sequence_train_translation": [
+        0.03,
+        0.055,
+        0.08
+      ],
+      "test_sequences": 500,
+      "train_pairs_per_epoch": 30000,
+      "translation_loss_scale": 0.08,
+      "validation_pairs": 5000
+    },
+    "project": "lie-scan-rnn",
+    "schema_version": 1,
+    "seeds": [
+      11,
+      23,
+      47
+    ],
+    "statistics": {
+      "bootstrap_replicates": 2000,
+      "confidence_level": 0.95
+    },
+    "synthetic": {
+      "extrapolation_rotation_degrees": [
+        20.0,
+        25.0
+      ],
+      "extrapolation_translation": [
+        2.0,
+        2.5
+      ],
+      "gru": {
+        "batch_size": 256,
+        "hidden_sizes": [
+          32,
+          64,
+          128
+        ],
+        "learning_rates": [
+          0.0003,
+          0.001
+        ],
+        "max_epochs": 60,
+        "patience": 8
+      },
+      "interpolation_rotation_degrees": [
+        7.5,
+        12.5
+      ],
+      "interpolation_translation": [
+        0.75,
+        1.25
+      ],
+      "test_lengths": [
+        6,
+        12,
+        24,
+        48,
+        96
+      ],
+      "test_sequences": 1000,
+      "train_lengths": [
+        6,
+        12
+      ],
+      "train_rotation_degrees": [
+        5.0,
+        10.0,
+        15.0
+      ],
+      "train_sequences": 20000,
+      "train_translation": [
+        0.5,
+        1.0,
+        1.5
+      ],
+      "training_magnitude_jitter_fraction": 0.05,
+      "validation_sequences": 3000
+    }
+  }
+}

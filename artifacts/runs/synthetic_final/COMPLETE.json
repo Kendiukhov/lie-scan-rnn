@@ -1,0 +1,85 @@
+{
+  "files": [
+    {
+      "bytes": 5071844,
+      "path": "adjacent_swap.csv.gz",
+      "sha256": "ce9faf60f5d7f1fdc3a45dfccd242683930716e776c8c648f009391561f02242"
+    },
+    {
+      "bytes": 209413,
+      "path": "checkpoints/seed-11_gru.pt",
+      "sha256": "f7d99b78abbc4604135f111f0c168ad5cd500309f148db3910c15b6a22891686"
+    },
+    {
+      "bytes": 410809,
+      "path": "checkpoints/seed-11_independent_flow_gru.pt",
+      "sha256": "017c3a0761fb98b7816fce4fa76291e8e03d78ca9f2c28f8f4c6f86fec1c71db"
+    },
+    {
+      "bytes": 76189,
+      "path": "checkpoints/seed-11_learned_pose_composer.pt",
+      "sha256": "5e72d0b195cb903e038df1039cbe2c9657bd0c756cf35dceefdef0d7623bb65d"
+    },
+    {
+      "bytes": 209413,
+      "path": "checkpoints/seed-23_gru.pt",
+      "sha256": "342e82cf88a97821d1d38c555c7edd65b67c7d75ec24aeaf2fb4cddb7c66230b"
+    },
+    {
+      "bytes": 410809,
+      "path": "checkpoints/seed-23_independent_flow_gru.pt",
+      "sha256": "8ac765051b3d6a839ce1c917b185f8974543f40b9b475fafdceb7d9caf207ff8"
+    },
+    {
+      "bytes": 76189,
+      "path": "checkpoints/seed-23_learned_pose_composer.pt",
+      "sha256": "aa65224d08b4fb256e75c9bed7f4c32ed44b886392934c94ba4c8b99171103c8"
+    },
+    {
+      "bytes": 209413,
+      "path": "checkpoints/seed-47_gru.pt",
+      "sha256": "9af07a145062876ff751cc29a09c1aeb08de5dd13fb336a5d8f12074ce13d470"
+    },
+    {
+      "bytes": 410809,
+      "path": "checkpoints/seed-47_independent_flow_gru.pt",
+      "sha256": "4fdf002d7d06da222b2eedcdff50f5d626d80a4b4222f2f564a2d79816ceea68"
+    },
+    {
+      "bytes": 76189,
+      "path": "checkpoints/seed-47_learned_pose_composer.pt",
+      "sha256": "9956ebc0f033633aca62b1b19a2c81162548b4396ff3dac1c2526448adf58e9f"
+    },
+    {
+      "bytes": 915,
+      "path": "environment.json",
+      "sha256": "74152b15bec65fa038309ca14386ac04d98f6d131e1ad0e4426f13c4dce09df7"
+    },
+    {
+      "bytes": 36232977,
+      "path": "per_sequence.csv.gz",
+      "sha256": "a197bcf5a98f79d65d922f32c5c4afadbed81ef8036f00ecfad44460de7e85f0"
+    },
+    {
+      "bytes": 5400,
+      "path": "resolved_config.json",
+      "sha256": "7a71a8c0ec3d4ae78a32bb4c66d7a0ddf90dff96d8d0c0b5458972568a000a03"
+    },
+    {
+      "bytes": 2715,
+      "path": "selected_configs.json",
+      "sha256": "8b5ca2aabd35b44fb5b56a92629b132b3815a1d79e865207cb15ffae68a173db"
+    },
+    {
+      "bytes": 69691,
+      "path": "training_history.csv.gz",
+      "sha256": "aac1630426170e18c3bfdec8c713ea9211b92becdc5cd7825c1367d79fdb69f6"
+    },
+    {
+      "bytes": 18065,
+      "path": "training_metadata.csv",
+      "sha256": "8d650bb831047b8bd5d56de6ce42e07fcd4b0f3b0f448cf7221c10a34702a394"
+    }
+  ],
+  "status": "complete"
+}
