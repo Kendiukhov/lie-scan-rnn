@@ -374,7 +374,7 @@ def primary_effects(
         return []
     outputs: list[dict[str, object]] = []
     reference_clusters = _method_clusters(records, reference, metric)
-    for baseline_index, baseline in enumerate(baselines):
+    for baseline in baselines:
         baseline_clusters = _method_clusters(records, baseline, metric)
         if reference_clusters.keys() != baseline_clusters.keys():
             raise ValueError(f"seed mismatch between {reference} and {baseline}")
@@ -397,7 +397,9 @@ def primary_effects(
             baseline_values,
             n_resamples=n_resamples,
             confidence_level=confidence_level,
-            seed=seed + baseline_index,
+            # Common random numbers make intervals directly comparable across baselines and
+            # guarantee that identical paired effect arrays receive identical intervals.
+            seed=seed,
         )
         seed_effects = {
             cluster_seed: float(

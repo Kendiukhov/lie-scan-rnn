@@ -55,6 +55,67 @@ def test_primary_effects_rejects_same_size_but_different_sequence_ids() -> None:
         )
 
 
+def test_primary_effects_use_common_bootstrap_resamples_across_baselines() -> None:
+    analysis = _analysis_module()
+    reference_values = {
+        11: [0.2, 0.5, 0.9, 1.4],
+        23: [0.1, 0.8, 1.1, 1.7],
+        47: [0.4, 0.6, 1.3, 2.0],
+    }
+    baseline_values = {
+        11: [0.8, 1.0, 1.8, 2.1],
+        23: [0.5, 1.6, 1.9, 2.9],
+        47: [1.5, 1.2, 2.5, 3.8],
+    }
+    rows = []
+    for seed in reference_values:
+        for sequence_id, (reference_value, baseline_value) in enumerate(
+            zip(reference_values[seed], baseline_values[seed], strict=True)
+        ):
+            rows.append(
+                {
+                    "seed": seed,
+                    "method": "lie_scan",
+                    "sequence_id": sequence_id,
+                    "metric": reference_value,
+                }
+            )
+            for method in ("factorized", "lie_additive"):
+                rows.append(
+                    {
+                        "seed": seed,
+                        "method": method,
+                        "sequence_id": sequence_id,
+                        "metric": baseline_value,
+                    }
+                )
+
+    first = analysis.primary_effects(
+        pd.DataFrame(rows),
+        reference="lie_scan",
+        baselines=("factorized", "lie_additive"),
+        metric="metric",
+        n_resamples=2_000,
+        confidence_level=0.95,
+        seed=17,
+    )
+    second = analysis.primary_effects(
+        pd.DataFrame(rows),
+        reference="lie_scan",
+        baselines=("factorized", "lie_additive"),
+        metric="metric",
+        n_resamples=2_000,
+        confidence_level=0.95,
+        seed=17,
+    )
+
+    assert first == second
+    assert all(effect["bootstrap_replicates"] == 2_000 for effect in first)
+    assert first[0]["reference_minus_baseline"] == first[1]["reference_minus_baseline"]
+    assert first[0]["ci_lower"] == first[1]["ci_lower"]
+    assert first[0]["ci_upper"] == first[1]["ci_upper"]
+
+
 def test_analysis_cli_requires_exactly_one_visual_outcome() -> None:
     analysis = _analysis_module()
     common = ["--synthetic", "synthetic", "--output", "analysis"]
