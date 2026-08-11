@@ -28,3 +28,6 @@ mnist_evaluation_smoke,11,cpu,2026-08-11T18:46:43.660105+00:00,2026-08-11T18:46:
 algebra_and_raster_audits,11,cpu,2026-08-11T18:51:21.160943+00:00,2026-08-11T18:51:21.651529+00:00,0.490599,completed,
 scan_benchmark,,mps,2026-08-11T18:51:29.631536+00:00,2026-08-11T18:52:06.715789+00:00,37.084188,completed,
 mnist_encoder_calibration,903,mps,2026-08-11T19:15:19.546300+00:00,2026-08-11T19:20:02.959760+00:00,283.413110,completed,validation-only gate; official MNIST test dataset not instantiated
+mnist_encoder_smoke,11,mps,2026-08-11T19:35:10.851483+00:00,2026-08-11T19:35:11.547261+00:00,0.695787,completed,
+mnist_aggregator_selection_smoke,11,mps,2026-08-11T19:35:11.562935+00:00,2026-08-11T19:35:15.452426+00:00,3.889490,completed,
+mnist_evaluation_smoke,11,mps,2026-08-11T19:35:15.471186+00:00,2026-08-11T19:35:17.036470+00:00,1.565286,completed,
