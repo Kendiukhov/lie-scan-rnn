@@ -111,8 +111,9 @@ Every aggregation method receives the exact same frozen estimated links. Program
 even/odd permutation construction and include adjacent-swap, commutator, velocity-only,
 order-only, joint-OOD, and commuting-control conditions at permutation horizons 6, 12, and 24;
 four-step controls use compatible horizons 4, 12, and 24. There are 500 sequences per condition
-and encoder seed. Targets are rendered once from the original digit at the cumulative float64
-pose; the previous rasterized frame is never warped recursively.
+and encoder seed. Cumulative poses are computed in float64, then cast to the float32 image dtype
+for direct rendering from the original digit; the previous rasterized frame is never warped
+recursively.
 
 The primary MNIST endpoint is final-step landmark RMSE between predicted and target *absolute*
 poses on odd-template, extrapolated-velocity, length-24 programs. The initial pose is supplied to
@@ -203,3 +204,4 @@ same device, dtype, batch size, and sequence length.
 | 2026-08-11 | Made the frozen YAML the authoritative source for every synthetic and MNIST sequence-magnitude grid; separated continuous pair-training ranges from discrete sequence grids; added resolved-config snapshots and distinct encoder/sample seed columns; restarted the incomplete synthetic job. | A pre-outcome provenance audit found that numerically matching module defaults, rather than the YAML values, drove sequence sampling, and that the vision record's `seed` field held the schedule seed. | No final metric had been written or inspected. The aborted 2,064-second MPS interval remains in the compute ledger. |
 | 2026-08-11 | Added a last-written completion sentinel with file hashes and fail-closed table validation; restarted the synthetic job a second time. | A pre-outcome artifact audit showed that a crashed directory could otherwise be mistaken for a complete run and that the analysis needed exact protocol-cell and pairing checks. | No final metric had been written or inspected. The second aborted 162-second MPS interval also remains in the ledger. |
 | 2026-08-11 | Added a prespecified development-set dynamic-frame covariance diagnostic for the frozen MNIST link encoder, with small frame changes, an oracle tier, and a separate raster-action residual. | An adversarial pre-run review noted that the algebraic frame law had only been audited with oracle links; this diagnostic directly tests how much of that law survives learned visual link estimation. Earlier debug work had already exposed transformed official-test examples, so it is not labeled held out. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
+| 2026-08-11 | Corrected the prose describing image-rendering precision: cumulative poses are computed in float64 and cast to the float32 image dtype at the renderer. | The earlier wording incorrectly implied that the rasterizer itself consumed float64 poses; the sampling procedure and endpoints are unchanged. | No final-seed MNIST model had been trained and no final MNIST metric had been written or inspected. |
